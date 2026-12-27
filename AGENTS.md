@@ -74,4 +74,5 @@ Additional CI & platform invariants (`v0.5.8+`):
 
 Use the workspace maintainer skills in `.agents/skills/` for repeatable release and wrap-up discipline:
 - **`desktop-release-ship`** (`.agents/skills/desktop-release-ship/SKILL.md`): End-to-end 8-file bump → 4-gate verification (`unittest`, macOS `.app`, CI build, Windows 11 UTM VM) → GitHub Release + PyPI/MCP/Desktop asset watch.
+- **`hf-model-release`** (`.agents/skills/hf-model-release/SKILL.md`): Hugging Face GGUF publishing & model-card audit (`library_name: gguf`, `pipeline_tag: text-generation`, above-the-fold `mozap01/localcpa` header link bar, supersession callouts, and `local_llm_runtime.py` SHA-256 sync).
 - **`end-of-session-handoff`** (`.agents/skills/end-of-session-handoff/SKILL.md`): End-of-session repo hygiene (git status, stale worktrees, orphan processes), test proof, `AGENTS.md` drift audit, and structured handoff artifact for the next agent.
