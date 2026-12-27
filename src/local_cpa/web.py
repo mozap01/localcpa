@@ -1001,7 +1001,7 @@ def run_local_llm_chat(
                 "turn": turn_num,
             })
             tool_trace.append({"tool": fn, "args": parsed_args, "result": result})
-            result_json = json.dumps(result)
+            result_json = json.dumps(result, default=str)
             messages.append({"role": "tool", "tool_call_id": call_id, "content": result_json})
             ollama_messages.append({"role": "tool", "tool_name": fn, "content": result_json})
 

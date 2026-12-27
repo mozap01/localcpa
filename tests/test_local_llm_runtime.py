@@ -54,6 +54,13 @@ class TestLocalLLMRuntime(unittest.TestCase):
         mac32 = HardwareProfile("darwin", "arm64", 32.0, 100.0, True, None, 0.0)
         self.assertEqual(recommend_tier(mac32).tier.tier_id, "tier2_office_box_14b")
 
+        mac64 = HardwareProfile("darwin", "arm64", 64.0, 120.0, True, None, 0.0)
+        self.assertEqual(recommend_tier(mac64).tier.tier_id, "tier3_workstation_35b")
+
+        win_rtx32 = HardwareProfile("linux", "x86_64", 64.0, 200.0, False, "RTX PRO 4500", 32.0)
+        self.assertEqual(recommend_tier(win_rtx32).tier.tier_id, "tier3_workstation_35b")
+        self.assertEqual(recommend_tier(win_rtx32).gpu_backend, "cuda")
+
         low_disk = HardwareProfile("darwin", "arm64", 32.0, 3.0, True, None, 0.0)
         self.assertEqual(recommend_tier(low_disk).tier.tier_id, "tier0_deterministic")
 
@@ -140,15 +147,18 @@ class TestLocalLLMRuntime(unittest.TestCase):
                 srv.server_close()
 
     def test_loopback_command_flags(self) -> None:
-        tier0, tier1, tier2 = MODEL_TIERS
+        tier0, tier1, tier2, tier3 = MODEL_TIERS
         self.assertIsNone(tier0.reasoning_format)
         self.assertIsNone(tier0.reasoning_budget)
         self.assertEqual(tier1.filename, "LocalCPA-Qwen3.5-9B-v0.3.5-UD-Tacita-SeqGPTQ-d10.gguf")
         self.assertEqual(tier1.reasoning_format, "deepseek-legacy")
         self.assertEqual(tier1.reasoning_budget, 512)
-        self.assertEqual(tier2.filename, "LocalCPA-Qwen3.5-15B-A3B-v0.2-UD-Tacita-Q4_K_XL.gguf")
+        self.assertEqual(tier2.filename, "LocalCPA-Qwen3.5-18B-A3B-v0.2-E128-UD-Tacita-Imatrix-Q4_K_XL.gguf")
         self.assertEqual(tier2.reasoning_format, DEFAULT_REASONING_FORMAT)
         self.assertEqual(tier2.reasoning_budget, DEFAULT_REASONING_BUDGET)
+        self.assertEqual(tier3.filename, "LocalCPA-Qwen3.5-35B-A3B-v0.1-E256-UD-Tacita-v4-Q4_K_XL.gguf")
+        self.assertEqual(tier3.reasoning_format, DEFAULT_REASONING_FORMAT)
+        self.assertEqual(tier3.reasoning_budget, DEFAULT_REASONING_BUDGET)
 
         cmd = build_llama_server_command(
             Path("/bin/llama-server"),

@@ -180,9 +180,12 @@ class RuntimeRecommendation:
 
 # Curated Apache-2.0 tiers with LIVE verified Hugging Face LFS SHA-256 digests.
 # `tier1_laptop_8b` (`LocalCPA-Qwen3.5-9B-v0.3.5-UD-Tacita-SeqGPTQ-d10.gguf`, 30/30 Red-Team-30 core,
-# 100/100 calc_ab_100, 203/214 core+acceptable) and `tier2_office_box_14b`
-# (`LocalCPA-Qwen3.5-15B-A3B-v0.2-UD-Tacita-Q4_K_XL.gguf`, 96-expert carved hybrid MoE, ~3.0B active/tok)
-# run natively on pinned `ggml-org/llama.cpp` `b13604`.
+# 100/100 calc_ab_100, 203/214 core+acceptable, 8/8 AgenticClose-8), `tier2_office_box_14b`
+# (`LocalCPA-Qwen3.5-18B-A3B-v0.2-E128-UD-Tacita-Imatrix-Q4_K_XL.gguf`, 128-expert carved hybrid MoE,
+# 250/266 total core, 203/214 core, 18/20 MultiNiche-20, 8/8 AgenticClose-8 in 59.3s), and
+# `tier3_workstation_35b` (`LocalCPA-Qwen3.5-35B-A3B-v0.1-E256-UD-Tacita-v4-Q4_K_XL.gguf`, full uncut
+# 256-expert hybrid MoE, 19/20 MultiNiche-20 record, 8/8 HandsOn-8, 8/8 AgenticClose-8) all run natively
+# on pinned `ggml-org/llama.cpp` `b13604`.
 MODEL_TIERS: Tuple[ModelTierSpec, ...] = (
     ModelTierSpec(
         tier_id="tier0_deterministic",
@@ -217,17 +220,33 @@ MODEL_TIERS: Tuple[ModelTierSpec, ...] = (
     ),
     ModelTierSpec(
         tier_id="tier2_office_box_14b",
-        display_name="LocalCPA Assistant (Pro)",
-        plain_english_label="Best for 24–64 GB Mac Mini/Pro or 12 GB+ RTX PC · Fast 15B-A3B MoE close & tax review",
-        repo_id="mzeidan/LocalCPA-Qwen3.5-15B-A3B-v0.2-GGUF",
-        filename="LocalCPA-Qwen3.5-15B-A3B-v0.2-UD-Tacita-Q4_K_XL.gguf",
-        size_bytes=9062373344,
+        display_name="LocalCPA Assistant (Pro 18B MoE)",
+        plain_english_label="Best for 24–36 GB Mac Mini/Pro or 16 GB RTX PC · 18B-A3B E=128 MoE close & tax review",
+        repo_id="mzeidan/LocalCPA-Qwen3.5-18B-A3B-v0.2-GGUF",
+        filename="LocalCPA-Qwen3.5-18B-A3B-v0.2-E128-UD-Tacita-Imatrix-Q4_K_XL.gguf",
+        size_bytes=11510798528,
         min_ram_gb=24,
-        min_vram_gb=11,
+        min_vram_gb=14,
         ctx_size=16384,
         parallel_slots=2,
-        expected_sha256="123b6d930644330d1c74b707eeb7ad81fe68336880da689e7a557d8cc64daddd",
+        expected_sha256="df8866bbe155a4a4dbcfeb5f92d372a0bbf57548daa94c1e42581f6620f393c4",
         short_alias="localcpa-pro",
+        reasoning_format=DEFAULT_REASONING_FORMAT,
+        reasoning_budget=DEFAULT_REASONING_BUDGET,
+    ),
+    ModelTierSpec(
+        tier_id="tier3_workstation_35b",
+        display_name="LocalCPA Assistant (Flagship 35B MoE)",
+        plain_english_label="Best for 48–128 GB Mac Studio or 24–32 GB RTX Workstation · Uncut 35B-A3B E=256 flagship",
+        repo_id="mzeidan/LocalCPA-Qwen3.5-35B-A3B-v0.1-GGUF",
+        filename="LocalCPA-Qwen3.5-35B-A3B-v0.1-E256-UD-Tacita-v4-Q4_K_XL.gguf",
+        size_bytes=21304498368,
+        min_ram_gb=48,
+        min_vram_gb=24,
+        ctx_size=16384,
+        parallel_slots=1,
+        expected_sha256="7d0966a23df687c5d0feda21b7fec29b3ab649d5559eefd6c9fd2c75d83c3066",
+        short_alias="localcpa-flagship",
         reasoning_format=DEFAULT_REASONING_FORMAT,
         reasoning_budget=DEFAULT_REASONING_BUDGET,
     ),
@@ -390,7 +409,7 @@ def detect_hardware(models_dir: Optional[Path] = None) -> HardwareProfile:
 
 def recommend_tier(hw: HardwareProfile, *, disk_headroom_gb: float = 4.0) -> RuntimeRecommendation:
     """Map hardware specs to one simple recommendation with zero technical jargon."""
-    tier0, tier1, tier2 = MODEL_TIERS
+    tier0, tier1, tier2, tier3 = MODEL_TIERS
     if hw.is_apple_silicon:
         backend = "metal"
     elif hw.nvidia_gpu_name and hw.nvidia_vram_gb >= 6.0:
@@ -398,9 +417,25 @@ def recommend_tier(hw: HardwareProfile, *, disk_headroom_gb: float = 4.0) -> Run
     else:
         backend = "vulkan_or_cpu"
 
+    can_tier3 = (
+        (hw.is_apple_silicon and hw.total_ram_gb >= 48.0)
+        or (backend == "cuda" and hw.nvidia_vram_gb >= 24.0 and hw.total_ram_gb >= 32.0)
+    )
+    if can_tier3 and hw.free_disk_gb >= tier3.approx_size_gb + disk_headroom_gb:
+        return RuntimeRecommendation(
+            hardware=hw,
+            tier=tier3,
+            gpu_backend=backend,
+            n_gpu_layers=999,
+            reason_plain_english=(
+                f"Your workstation ({hw.total_ram_gb:.0f} GB memory) is ready for the "
+                f"Flagship 35B MoE offline accounting assistant (~{tier3.approx_size_gb:.1f} GB one-time download)."
+            ),
+        )
+
     can_tier2 = (
         (hw.is_apple_silicon and hw.total_ram_gb >= 24.0)
-        or (backend == "cuda" and hw.nvidia_vram_gb >= 11.0 and hw.total_ram_gb >= 16.0)
+        or (backend == "cuda" and hw.nvidia_vram_gb >= 14.0 and hw.total_ram_gb >= 16.0)
     )
     if can_tier2 and hw.free_disk_gb >= tier2.approx_size_gb + disk_headroom_gb:
         return RuntimeRecommendation(
@@ -410,7 +445,7 @@ def recommend_tier(hw: HardwareProfile, *, disk_headroom_gb: float = 4.0) -> Run
             n_gpu_layers=999,
             reason_plain_english=(
                 f"Your computer ({hw.total_ram_gb:.0f} GB memory) is ready for the "
-                f"Pro offline accounting assistant (~{tier2.approx_size_gb:.1f} GB one-time download)."
+                f"Pro 18B MoE offline accounting assistant (~{tier2.approx_size_gb:.1f} GB one-time download)."
             ),
         )
 
