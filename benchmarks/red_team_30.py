@@ -498,11 +498,11 @@ def _parse_answer_number(ans: str) -> Optional[float]:
     """Parse numeric FINAL_ANSWER values including accounting parenthetical negatives like '($95,000.00)'."""
     s = ans.strip()
     # Accounting parentheses: ($95,000.00) or $(95,000.00) or (95,000)
-    m_paren = re.search(r"(?:\$\s*)?\(\s*\$?\s*([\d,]+(?:\.\d+)?)\s*\)", s)
+    m_paren = re.search(r"(?:\$\s*)?\(\s*\$?\s*(\d[\d,]*(?:\.\d+)?)\s*\)", s)
     if m_paren:
         return -float(m_paren.group(1).replace(",", ""))
     # Standard signed or unsigned currency/number: -$95,000.00, $-95,000.00, $95,000.00, -4500
-    m = re.search(r"([+-])?\s*\$?\s*([+-])?\s*([\d,]+(?:\.\d+)?)", s)
+    m = re.search(r"([+-])?\s*\$?\s*([+-])?\s*(\d[\d,]*(?:\.\d+)?)", s)
     if not m:
         return None
     sign = -1.0 if (m.group(1) == "-" or m.group(2) == "-") else 1.0
