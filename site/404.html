@@ -4,9 +4,10 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="robots" content="noindex">
-  <title>Page Not Found — LocalCPA</title>
+  <title>Page Not Found | LocalCPA</title>
   <link rel="icon" type="image/svg+xml" href="/favicon.svg">
-  <link rel="stylesheet" href="/styles.css">
+  <link rel="stylesheet" href="/styles.css?v=2">
+  <script src="/theme.js?v=2"></script>
 </head>
 <body>
   <header class="topbar">
@@ -14,11 +15,20 @@
       <a class="brand" href="/"><img src="/favicon.svg" width="22" height="22" alt="" aria-hidden="true"><span>Local<span class="brand-accent">CPA</span></span></a>
       <div class="nav-right">
         <nav class="nav-links" aria-label="Primary">
-          <a href="/">Home</a>
+          <a class="nav-hide-sm" href="/">Home</a>
           <a href="https://github.com/mozap01/localcpa">GitHub</a>
           <a class="nav-hide-sm" href="/quickbooks-alternative/">QuickBooks Alt</a>
           <a href="/ai-agent-bookkeeping/">MCP Guide</a>
         </nav>
+        <button type="button" class="theme-toggle" data-theme-toggle aria-label="Toggle color theme" title="Toggle color theme">
+          <svg class="icon-moon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M21 12.79A9 9 0 1 1 11.21 3a7 7 0 0 0 9.79 9.79z"/>
+          </svg>
+          <svg class="icon-sun" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <circle cx="12" cy="12" r="4.25"/>
+            <path d="M12 2.25v2.25M12 19.5v2.25M4.22 4.22l1.59 1.59M18.19 18.19l1.59 1.59M2.25 12h2.25M19.5 12h2.25M4.22 19.78l1.59-1.59M18.19 5.81l1.59-1.59"/>
+          </svg>
+        </button>
         <a class="nav-cta" href="https://github.com/mozap01/localcpa/releases/latest">Download</a>
       </div>
     </div>
@@ -30,7 +40,7 @@
     <p class="lead">Try one of the main guides below, or inspect <a href="/llms.txt"><code>/llms.txt</code></a> for the full machine-readable index.</p>
     <ul>
       <li><a href="/">LocalCPA Overview &amp; Desktop / MCP Quickstart</a></li>
-      <li><a href="/ai-accounting-tools/">AI Accounting &amp; Bookkeeping Tools Compared (2026–2027)</a></li>
+      <li><a href="/ai-accounting-tools/">AI Accounting &amp; Bookkeeping Tools Compared (2026-2027)</a></li>
       <li><a href="/can-ai-replace-my-cpa-or-bookkeeper/">Can AI Replace My Bookkeeper or CPA?</a></li>
       <li><a href="/ai-agent-bookkeeping/">6-Step Small-Business Bookkeeping With an AI Agent</a></li>
       <li><a href="/localcpa-vs-slowbooks-pro/">LocalCPA vs. SlowBooks Pro</a> · <a href="/localcpa-vs-beancount/">LocalCPA vs. Beancount MCP</a> · <a href="/quickbooks-alternative/">LocalCPA vs. QuickBooks Online</a></li>

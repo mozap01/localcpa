@@ -3,12 +3,22 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Audit Your Prior Bookkeeper, Tax Variances &amp; Excel (.xlsx) Workbooks — LocalCPA</title>
-  <meta name="description" content="Use LocalCPA's deterministic MCP tools to check a prior bookkeeper's books against raw bank statements, assess Form 1120-X / 1040-X materiality, and audit Excel (.xlsx) close workbooks and GL anomalies.">
+  <title>Audit Your Prior Bookkeeper, Tax Variances &amp; Excel (.xlsx) Workbooks | LocalCPA</title>
+  <meta name="description" content="Use LocalCPA's deterministic MCP tools to check a prior bookkeeper's books against raw bank statements, evaluate Form 1120-X / 1040-X materiality, and audit Excel (.xlsx) close workbooks and GL anomalies.">
   <link rel="canonical" href="https://localcpa.app/audit-prior-bookkeeper-and-excel/">
   <link rel="alternate" type="text/plain" title="llms.txt" href="https://localcpa.app/llms.txt">
   <link rel="icon" type="image/svg+xml" href="/favicon.svg">
-  <link rel="stylesheet" href="/styles.css">
+  <meta property="og:type" content="article">
+  <meta property="og:url" content="https://localcpa.app/audit-prior-bookkeeper-and-excel/">
+  <meta property="og:title" content="Check Your Prior Bookkeeper's Work &amp; Audit Excel Close Workbooks Locally">
+  <meta property="og:description" content="Re-tie raw bank statements to $0.00 against prior returns (smb_audit_prior_books) and audit multi-tab .xlsx close workbooks with exact Decimal math.">
+  <meta property="og:image" content="https://localcpa.app/assets/og-localcpa.png">
+  <meta name="twitter:card" content="summary_large_image">
+  <meta name="twitter:title" content="Check Your Prior Bookkeeper's Work &amp; Audit Excel Close Workbooks Locally">
+  <meta name="twitter:description" content="Re-tie raw bank statements to $0.00 against prior returns (smb_audit_prior_books) and audit multi-tab .xlsx close workbooks with exact Decimal math.">
+  <meta name="twitter:image" content="https://localcpa.app/assets/og-localcpa.png">
+  <link rel="stylesheet" href="/styles.css?v=2">
+  <script src="/theme.js?v=2"></script>
 </head>
 <body>
   <header class="topbar">
@@ -16,11 +26,20 @@
       <a class="brand" href="/"><img src="/favicon.svg" width="22" height="22" alt="" aria-hidden="true"><span>Local<span class="brand-accent">CPA</span></span></a>
       <div class="nav-right">
         <nav class="nav-links" aria-label="Primary">
-          <a href="/">Home</a>
+          <a class="nav-hide-sm" href="/">Home</a>
           <a href="https://github.com/mozap01/localcpa">GitHub</a>
           <a class="nav-hide-sm" href="/quickbooks-alternative/">QuickBooks Alt</a>
           <a href="/ai-agent-bookkeeping/">MCP Guide</a>
         </nav>
+        <button type="button" class="theme-toggle" data-theme-toggle aria-label="Toggle color theme" title="Toggle color theme">
+          <svg class="icon-moon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M21 12.79A9 9 0 1 1 11.21 3a7 7 0 0 0 9.79 9.79z"/>
+          </svg>
+          <svg class="icon-sun" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <circle cx="12" cy="12" r="4.25"/>
+            <path d="M12 2.25v2.25M12 19.5v2.25M4.22 4.22l1.59 1.59M18.19 18.19l1.59 1.59M2.25 12h2.25M19.5 12h2.25M4.22 19.78l1.59-1.59M18.19 5.81l1.59-1.59"/>
+          </svg>
+        </button>
         <a class="nav-cta" href="https://github.com/mozap01/localcpa/releases/latest">Download</a>
       </div>
     </div>
@@ -30,43 +49,43 @@
     <span class="eyebrow">Prior-Books Cleanup · Excel (.xlsx) Audit · AU-C 240 &amp; AU-C 530</span>
     <h1>Check Your Prior Bookkeeper's Work &amp; Audit Excel Close Workbooks Locally</h1>
     <p class="lead">
-      Taking over messy books from a prior bookkeeper, questioning last year's tax return totals, or reviewing a multi-tab Excel close workbook?
-      LocalCPA gives AI agents and CPAs deterministic audit tools that find exact-cent discrepancies without cloud uploads.
+      Anyone who has inherited a prior bookkeeper's file in March knows the usual wreckage: credit-card payments booked as expenses instead of transfers, personal draws buried in Supplies, and hardcoded plugs dropped over broken Excel formulas ten minutes before sending the binder.
+      LocalCPA gives AI agents and CPAs deterministic audit tools that surface exact-cent breaks locally without uploading client files to the cloud.
     </p>
 
     <h2>1. Prior-Bookkeeper &amp; Filed-Return Variance Audit (<code>smb_audit_prior_books</code>)</h2>
     <p>
-      Re-import the underlying bank, credit-card, and Stripe statements into an isolated LocalCPA workspace, tie every month to <code>$0.00</code>,
+      Drop the raw bank, credit-card, and Stripe statements into an isolated LocalCPA workspace, tie every month to <code>$0.00</code>,
       and run <code>smb_audit_prior_books</code> against the prior bookkeeper's trial balance or filed Schedule C / Form 1120 / 1120-S / 1065 lines:
     </p>
     <ul>
-      <li>Flags exact line-by-line variances caused by double-counted credit-card payment transfers, owner draws misclassified as deductible expenses, or net-deposited Stripe payouts missing <code>1099-K</code> fee gross-ups.</li>
-      <li>Evaluates materiality thresholds to help a CPA determine whether an amended return (<code>Form 1120-X</code> / <code>Form 1040-X</code>) or prospective catch-up adjustment is warranted.</li>
+      <li>Pinpoints exact line-by-line variances from double-counted card-payment transfers, owner draws misclassified as deductible expenses, or net-deposited Stripe payouts missing <code>1099-K</code> fee gross-ups.</li>
+      <li>Computes materiality thresholds so a tax CPA can see right away whether a variance calls for an amended return (<code>Form 1120-X</code> / <code>Form 1040-X</code>) or a current-year catch-up entry.</li>
     </ul>
 
     <h2>2. Pure-Stdlib Excel (<code>.xlsx</code>) Close-Workbook Audit</h2>
     <p>
-      No Microsoft Excel installation or third-party Python libraries required. LocalCPA inspects OOXML <code>.xlsx</code> workbooks directly with exact <code>Decimal</code> arithmetic:
+      No Microsoft Excel install or third-party Python packages needed. LocalCPA reads OOXML <code>.xlsx</code> close binders directly using exact <code>Decimal</code> math:
     </p>
     <ul>
-      <li><code>workbook_inspect</code> — Maps every sheet, table range, formula cell, hardcoded override inside a formula column, hidden sheet/row, and cached-value mismatch.</li>
-      <li><code>workbook_query</code> — Filters and aggregates rows across large financial tabs using exact <code>Decimal</code> sums (eliminating IEEE-754 float drift and LLM context truncation).</li>
-      <li><code>workbook_reconcile</code> — Cross-foots subledgers against trial-balance tabs and surfaces exact-cent breaks by key, date, or account.</li>
+      <li><code>workbook_inspect</code>: Maps every tab, table range, formula cell, hardcoded override typed inside a formula column, hidden sheet or row, and cached-value mismatch.</li>
+      <li><code>workbook_query</code>: Filters and sums rows across large financial tabs in exact <code>Decimal</code> arithmetic (no IEEE-754 float drift and no LLM context-window truncation).</li>
+      <li><code>workbook_reconcile</code>: Cross-foots subledgers against trial-balance tabs and lists exact-cent breaks by key, date, or account.</li>
     </ul>
 
     <h2>3. General Ledger Anomaly Testing (AU-C 240) &amp; Audit Sampling (AU-C 530)</h2>
     <ul>
-      <li><code>audit_bank_csv</code> — Pre-ledger forensic scan of bank CSVs checking balance continuity, weekend/holiday anomalies, duplicate ordinals, and missing statement gaps.</li>
-      <li><code>audit_gl_anomalies</code> — Runs AU-C 240 journal-entry testing (JET): unbalanced entries, round-dollar spikes, weekend/off-hours postings, rare account pairings, and Benford's Law first-digit chi-square / MAD analysis.</li>
-      <li><code>calc_audit_sample</code> — Deterministic AU-C 530 Monetary Unit Sampling (MUS) and attribute sample-size &amp; upper-misstatement-limit evaluation.</li>
+      <li><code>audit_bank_csv</code>: Pre-ledger forensic check on raw bank CSVs for balance continuity breaks, duplicate ordinals, and missing statement date gaps.</li>
+      <li><code>audit_gl_anomalies</code>: AU-C 240 journal-entry testing (JET) covering unbalanced entries, round-thousand spikes, weekend postings, unusual account pairings, and Benford's Law first-digit chi-square tests.</li>
+      <li><code>calc_audit_sample</code>: Deterministic AU-C 530 Monetary Unit Sampling (MUS) sample-size, tainting projection, and upper-misstatement-limit evaluation.</li>
     </ul>
 
-    <h2>Run It With Claude Code, Cursor, or Standalone</h2>
+    <h2>Run It With Claude Code, Cursor, or the Desktop App</h2>
 <pre><code># Connect all 73 tools + the excel-audit skill:
 uvx localcpa mcp --profile full
 npx skills add mozap01/localcpa</code></pre>
     <p>
-      Prefer a desktop interface? Download the free Windows or Mac installer from <a href="https://github.com/mozap01/localcpa/releases/latest">GitHub Releases</a>.
+      Prefer a standalone app? Download the free Windows or Mac installer from <a href="https://github.com/mozap01/localcpa/releases/latest">GitHub Releases</a>.
     </p>
   </main>
 

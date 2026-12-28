@@ -3,12 +3,22 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>AI Agent Bookkeeping &amp; Bank Reconciliation MCP Server — LocalCPA</title>
-  <meta name="description" content="How to run small-business LLC, S-Corp, C-Corp, Partnership, or Rental bookkeeping locally with Claude Code, Claude Desktop, Cursor, Codex, or Grok Bot using LocalCPA's 73 deterministic MCP tools.">
+  <title>AI Agent Bookkeeping &amp; Bank Reconciliation MCP Server | LocalCPA</title>
+  <meta name="description" content="How to close small-business LLC, S-Corp, C-Corp, Partnership, or Rental books locally with Claude Code, Claude Desktop, Cursor, Codex, or Grok Bot using LocalCPA's 73 deterministic MCP tools.">
   <link rel="canonical" href="https://localcpa.app/ai-agent-bookkeeping/">
   <link rel="alternate" type="text/plain" title="llms.txt" href="https://localcpa.app/llms.txt">
   <link rel="icon" type="image/svg+xml" href="/favicon.svg">
-  <link rel="stylesheet" href="/styles.css">
+  <meta property="og:type" content="article">
+  <meta property="og:url" content="https://localcpa.app/ai-agent-bookkeeping/">
+  <meta property="og:title" content="Do Small-Business Bookkeeping Locally With an AI Agent (Zero Mental Math)">
+  <meta property="og:description" content="73 deterministic integer-cent MCP tools + append-only SHA-256 SQLite books for Claude Code, Claude Desktop, Cursor, Codex, and Grok Bot.">
+  <meta property="og:image" content="https://localcpa.app/assets/og-localcpa.png">
+  <meta name="twitter:card" content="summary_large_image">
+  <meta name="twitter:title" content="Do Small-Business Bookkeeping Locally With an AI Agent (Zero Mental Math)">
+  <meta name="twitter:description" content="73 deterministic integer-cent MCP tools + append-only SHA-256 SQLite books for Claude Code, Claude Desktop, Cursor, Codex, and Grok Bot.">
+  <meta name="twitter:image" content="https://localcpa.app/assets/og-localcpa.png">
+  <link rel="stylesheet" href="/styles.css?v=2">
+  <script src="/theme.js?v=2"></script>
 </head>
 <body>
   <header class="topbar">
@@ -16,11 +26,20 @@
       <a class="brand" href="/"><img src="/favicon.svg" width="22" height="22" alt="" aria-hidden="true"><span>Local<span class="brand-accent">CPA</span></span></a>
       <div class="nav-right">
         <nav class="nav-links" aria-label="Primary">
-          <a href="/">Home</a>
+          <a class="nav-hide-sm" href="/">Home</a>
           <a href="https://github.com/mozap01/localcpa">GitHub</a>
           <a class="nav-hide-sm" href="/quickbooks-alternative/">QuickBooks Alt</a>
           <a href="/ai-agent-bookkeeping/" aria-current="page">MCP Guide</a>
         </nav>
+        <button type="button" class="theme-toggle" data-theme-toggle aria-label="Toggle color theme" title="Toggle color theme">
+          <svg class="icon-moon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M21 12.79A9 9 0 1 1 11.21 3a7 7 0 0 0 9.79 9.79z"/>
+          </svg>
+          <svg class="icon-sun" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <circle cx="12" cy="12" r="4.25"/>
+            <path d="M12 2.25v2.25M12 19.5v2.25M4.22 4.22l1.59 1.59M18.19 18.19l1.59 1.59M2.25 12h2.25M19.5 12h2.25M4.22 19.78l1.59-1.59M18.19 5.81l1.59-1.59"/>
+          </svg>
+        </button>
         <a class="nav-cta" href="https://github.com/mozap01/localcpa/releases/latest">Download</a>
       </div>
     </div>
@@ -30,15 +49,19 @@
     <span class="eyebrow">Zero-Screen Agent Mode · Stdio &amp; Streamable HTTP MCP</span>
     <h1>Do Small-Business Bookkeeping Locally With an AI Agent (Zero Mental Math)</h1>
     <p class="lead">
-      LocalCPA gives Claude Code, Claude Desktop, Cursor, Codex, Windsurf, OpenClaw, and Grok Bot a deterministic
-      <strong>73-tool accounting &amp; bookkeeping engine</strong> backed by an append-only SHA-256 hash-chained SQLite ledger — so your agent handles messy bank CSVs/PDFs and receipts while exact integer-cent Python stdlib code enforces every accounting guardrail.
+      Raw chat models shouldn't do column sums or invent journal entries in their heads. LocalCPA gives Claude Code, Claude Desktop, Cursor, Codex, Windsurf, OpenClaw, and Grok Bot a
+      <strong>73-tool accounting engine</strong> backed by an append-only SHA-256 hash-chained SQLite ledger. Your agent reads the messy bank memos and receipts; pure Python integer-cent code enforces every tie-out and tax guardrail.
     </p>
 
     <h2>1-Minute Agent Setup</h2>
-<pre><code># 1. Run as a 73-tool stdio MCP server (Claude Code, Cursor, VS Code, Codex):
+<pre><code># 1. Connect the 73-tool stdio MCP server (Claude Code, Cursor, VS Code, Codex):
 claude mcp add localcpa -- uvx localcpa mcp --profile full
 
-# 2. Install the 7 task skills (bookkeeping-close, bank-reconciliation, us-tax-workpapers, excel-audit, etc.):
+# (Desktop app already installed? Zero Python/uv needed, point straight at its bundled binary:
+#   macOS:   "/Applications/LocalCPA.app/Contents/MacOS/LocalCPA-mcp" mcp --profile full
+#   Windows: "%LOCALAPPDATA%\Programs\LocalCPA\LocalCPA-mcp.exe" mcp --profile full )
+
+# 2. Install all 7 task skills (bookkeeping-close, bank-reconciliation, us-tax-workpapers, excel-audit, etc.):
 npx skills add mozap01/localcpa
 
 # Or install both MCP + skills in Claude Code via plugin marketplace:
@@ -49,54 +72,54 @@ npx skills add mozap01/localcpa
 uvx localcpa mcp --transport http --port 8743 --profile smb-agent</code></pre>
 
     <div class="callout">
-      <strong>Try it safely in 30 seconds on fake data:</strong> Ask your connected agent:
+      <strong>Test it in 30 seconds on fake data:</strong> Ask your connected agent:
       <em>"Create the built-in Apex Plumbing Demo workspace in LocalCPA, check its close readiness and open exceptions, and show me the Schedule C tax lead sheet and 1099-NEC W-9 chase list."</em>
     </div>
 
-    <h2>How the 6-Step Agent Monthly &amp; Year-End Close Works</h2>
+    <h2>How the 6-Step Monthly &amp; Year-End Close Runs</h2>
     <ol>
-      <li><strong>Create an entity-typed SQLite vault (<code>smb_create_workspace</code>):</strong> Templates included for Sole Prop (<code>schedule-c-cash</code>), C-Corp (<code>c-corp-1120</code>), S-Corp (<code>s-corp-1120s</code>), Partnership (<code>partnership-1065</code>), and Rental Property (<code>schedule-e-rental</code>) stored locally with <code>0600</code> permissions.</li>
-      <li><strong>Import bank, credit-card &amp; Stripe statements (<code>smb_import_feed</code>):</strong> Auto-detects Top-8 US bank CSV formats (plus optional local digital PDF statements) and enforces exact <code>opening_balance + Σ(transactions) == closing_balance</code> (<code>variance_cents == 0</code>).</li>
-      <li><strong>Separate real same-day repeats from duplicate imports:</strong> Preserves legitimate same-day repeat purchases (e.g., two identical coffee or fuel charges on the same date) while blocking overlapping CSV re-imports so statement tie-outs never deadlock.</li>
-      <li><strong>Attach &amp; match receipts (<code>smb_attach_receipt</code>, <code>smb_match_receipts</code>):</strong> Links PDF/PNG/JPEG receipts by exact cent amount within a ±7-day window.</li>
-      <li><strong>Triage CPA guardrails in chat (<code>smb_review_queue</code>, <code>smb_triage_transactions</code>):</strong> Automatically flags bank-to-card transfer pairs, commingled owner draws, Stripe/PayPal <code>1099-K</code> fee gross-ups, <code>$2,500</code> de minimis fixed-asset items, W-9 / <code>1099-NEC</code> vendors (excluding card rails), and split-required payees (payroll, loans, Amazon, Zelle, checks).</li>
-      <li><strong>Human-approved post &amp; CPA binder export (<code>smb_export_packet</code>):</strong> By default, irreversible GL writes (<code>smb_post_ready</code>, <code>smb_finalize_reconciliation</code>, <code>smb_lock_period</code>) are gated until human confirmation (<code>--allow-direct-post</code>). Exports a SHA-256-manifested <code>.zip</code> workpaper packet containing a live-formula <code>.xlsx</code> workbook, tax-line lead sheets, <code>POSITIONS.md</code>, and QBO/IIF exports for your tax preparer.</li>
+      <li><strong>Create an entity-typed SQLite vault (<code>smb_create_workspace</code>):</strong> Built-in charts of accounts and tax mappings for Sole Prop (<code>schedule-c-cash</code>), C-Corp (<code>c-corp-1120</code>), S-Corp (<code>s-corp-1120s</code>), Partnership (<code>partnership-1065</code>), and Rental Property (<code>schedule-e-rental</code>), stored locally with <code>0600</code> file permissions.</li>
+      <li><strong>Import bank, credit-card &amp; Stripe statements (<code>smb_import_feed</code>):</strong> Auto-detects Top-8 US bank CSV formats plus digital and scanned PDF statements (via local Vision OCR) and enforces exact <code>opening_balance + Σ(transactions) == closing_balance</code> (<code>variance_cents == 0</code>).</li>
+      <li><strong>Separate real same-day repeats from duplicate re-imports:</strong> Keeps legitimate same-day repeat purchases (two identical fuel or coffee swipes on the same day) while blocking overlapping CSV uploads so your <code>$0.00</code> tie-out never deadlocks.</li>
+      <li><strong>Attach &amp; match receipts (<code>smb_attach_receipt</code>, <code>smb_match_receipts</code>):</strong> Links PDF, PNG, and JPEG receipts by exact cent amount within a ±7-day window.</li>
+      <li><strong>Triage CPA guardrails in chat (<code>smb_review_queue</code>, <code>smb_triage_transactions</code>):</strong> Catches bank-to-card transfer pairs, commingled owner draws, Stripe/PayPal <code>1099-K</code> fee gross-ups, <code>$2,500</code> de minimis fixed-asset items, W-9 / <code>1099-NEC</code> contractors (<code>$600</code> TY25 / <code>$2,000</code> TY26 OBBBA, excluding card rails), and split-required payees (payroll, loans, Amazon, Zelle, checks). Mystery items can park in <code>1990</code> client suspense so cash reconciles while you wait on answers.</li>
+      <li><strong>Human-confirmed post &amp; CPA binder export (<code>smb_export_packet</code>):</strong> Irreversible GL writes (<code>smb_post_ready</code>, <code>smb_finalize_reconciliation</code>, <code>smb_lock_period</code>) stay blocked unless you explicitly enable <code>--allow-direct-post</code>. Exports a SHA-256-manifested <code>.zip</code> binder with a live-formula <code>.xlsx</code> workbook, tax-line lead sheets, <code>POSITIONS.md</code>, and QBO/IIF exports for your tax CPA.</li>
     </ol>
 
-    <h2>Why Not Just Feed CSVs Into ChatGPT or Claude Without MCP Tools?</h2>
+    <h2>What Breaks When You Paste Raw CSVs Into Chat Without MCP Tools</h2>
     <div class="table-wrap">
       <table>
         <thead>
           <tr>
-            <th>Failure Mode on Raw CSVs</th>
-            <th>Raw LLM (No Tools)</th>
+            <th>Classic Bookkeeping Trap</th>
+            <th>Raw Chat LLM (No Tools)</th>
             <th>Agent + LocalCPA MCP Tools</th>
           </tr>
         </thead>
         <tbody>
           <tr>
-            <td>12-month statement tie-out &amp; Schedule C → 1040-ES propagation</td>
-            <td><strong>33%–42%</strong> (frontier cloud) · <strong>26%</strong> (local 7B–35B)</td>
+            <td>12-month statement tie-out &amp; Schedule C -> 1040-ES math</td>
+            <td><strong>33%-42%</strong> (frontier cloud) · <strong>26%</strong> (local 7B-35B)</td>
             <td><strong>7/8 local models hit 12/12</strong> ($0.00 exact tie-outs, offline)</td>
           </tr>
           <tr>
             <td>Credit-card payment transfers</td>
-            <td>Often double-counted as expenses</td>
+            <td>Routinely double-counted as deductible expenses</td>
             <td>Paired as balance-sheet transfers (<code>XFER</code> guardrail)</td>
           </tr>
           <tr>
-            <td>1099-NEC vendor totals</td>
-            <td>Erroneously includes credit-card / PayPal card payments</td>
-            <td>Excludes card rails per IRC § 6050W rules; flags missing W-9s</td>
+            <td>1099-NEC contractor totals</td>
+            <td>Lumps in Amex / Visa / PayPal card payments</td>
+            <td>Excludes card rails per IRC 6050W; flags missing W-9s</td>
           </tr>
           <tr>
             <td>Stripe / Square payouts</td>
-            <td>Books net deposit instead of gross sales minus processing fees</td>
+            <td>Books net bank deposit instead of gross sales minus fees</td>
             <td>Flags <code>1099-K</code> gross-up mismatch before posting</td>
           </tr>
           <tr>
             <td>Audit trail</td>
-            <td>Ephemeral chat markdown</td>
+            <td>Disposable chat markdown</td>
             <td>Append-only SHA-256 hash-chained SQLite GL + live-formula <code>.xlsx</code> binder</td>
           </tr>
         </tbody>
@@ -104,7 +127,7 @@ uvx localcpa mcp --transport http --port 8743 --profile smb-agent</code></pre>
     </div>
 
     <p>
-      Next: compare <a href="/quickbooks-alternative/">when LocalCPA replaces QuickBooks Online</a> or see <a href="/localcpa-vs-beancount/">how LocalCPA compares to Beancount MCP</a>.
+      Next: see <a href="/quickbooks-alternative/">when LocalCPA replaces QuickBooks Online</a> or compare <a href="/localcpa-vs-beancount/">LocalCPA vs. Beancount MCP</a>.
     </p>
   </main>
 

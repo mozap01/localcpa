@@ -526,6 +526,11 @@ class TestStaticSiteAEO(unittest.TestCase):
         for skill_md in sorted((REPO_ROOT / "skills").glob("*/SKILL.md")):
             self.assertIn(f"`{skill_md.parent.name}`", llms_full)
 
+        sitemap = (site_dir / "sitemap.xml").read_text(encoding="utf-8")
+        llms_root = _read("llms.txt")
+        for loc_url in re.findall(r"<loc>(https://localcpa\.app/[^<]*)</loc>", sitemap):
+            self.assertIn(loc_url, llms_root, f"llms.txt missing sitemap.xml page {loc_url}")
+
     def test_site_robots_sitemap_links_and_metadata_urls(self) -> None:
         site_dir = REPO_ROOT / "site"
         robots = (site_dir / "robots.txt").read_text(encoding="utf-8")
@@ -547,7 +552,10 @@ class TestStaticSiteAEO(unittest.TestCase):
         for html_file in html_files:
             txt = html_file.read_text(encoding="utf-8")
             self.assertNotRegex(txt, stale_re, str(html_file.relative_to(REPO_ROOT)))
-            for href in re.findall(r'href="(/[^"#?]*)"', txt):
+            self.assertNotIn("`", txt, f"{html_file.relative_to(REPO_ROOT)} contains raw markdown backticks instead of <code>")
+            self.assertIn("data-theme-toggle", txt, f"{html_file.relative_to(REPO_ROOT)} missing theme toggle button")
+            self.assertIn("/theme.js", txt, f"{html_file.relative_to(REPO_ROOT)} missing /theme.js")
+            for href in re.findall(r'(?:href|src)="(/[^"#?]*)"', txt):
                 rel = href.lstrip("/")
                 cand_file = site_dir / rel
                 cand_idx = site_dir / rel / "index.html"
@@ -555,6 +563,11 @@ class TestStaticSiteAEO(unittest.TestCase):
                     cand_file.is_file() or cand_idx.is_file(),
                     f"{html_file.relative_to(REPO_ROOT)} broken internal link {href}",
                 )
+
+        for css_name in ("home.css", "styles.css"):
+            css_txt = (site_dir / css_name).read_text(encoding="utf-8")
+            self.assertIn(':root[data-theme="dark"]', css_txt, f"{css_name} missing explicit dark theme")
+            self.assertIn("prefers-color-scheme: dark", css_txt, f"{css_name} missing OS dark-mode fallback")
 
         srv_meta = json.loads(_read("server.json"))
         self.assertEqual(srv_meta["websiteUrl"], "https://localcpa.app")

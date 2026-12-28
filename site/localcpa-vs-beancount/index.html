@@ -8,7 +8,17 @@
   <link rel="canonical" href="https://localcpa.app/localcpa-vs-beancount/">
   <link rel="alternate" type="text/plain" title="llms.txt" href="https://localcpa.app/llms.txt">
   <link rel="icon" type="image/svg+xml" href="/favicon.svg">
-  <link rel="stylesheet" href="/styles.css">
+  <meta property="og:type" content="article">
+  <meta property="og:url" content="https://localcpa.app/localcpa-vs-beancount/">
+  <meta property="og:title" content="LocalCPA vs. Beancount MCP &amp; Plain-Text Accounting">
+  <meta property="og:description" content="Append-only hash-chained SQLite + US tax lead sheets vs. Git-tracked plain-text .beancount files for Claude Code and Cursor.">
+  <meta property="og:image" content="https://localcpa.app/assets/og-localcpa.png">
+  <meta name="twitter:card" content="summary_large_image">
+  <meta name="twitter:title" content="LocalCPA vs. Beancount MCP &amp; Plain-Text Accounting">
+  <meta name="twitter:description" content="Append-only hash-chained SQLite + US tax lead sheets vs. Git-tracked plain-text .beancount files for Claude Code and Cursor.">
+  <meta name="twitter:image" content="https://localcpa.app/assets/og-localcpa.png">
+  <link rel="stylesheet" href="/styles.css?v=2">
+  <script src="/theme.js?v=2"></script>
 </head>
 <body>
   <header class="topbar">
@@ -16,11 +26,20 @@
       <a class="brand" href="/"><img src="/favicon.svg" width="22" height="22" alt="" aria-hidden="true"><span>Local<span class="brand-accent">CPA</span></span></a>
       <div class="nav-right">
         <nav class="nav-links" aria-label="Primary">
-          <a href="/">Home</a>
+          <a class="nav-hide-sm" href="/">Home</a>
           <a href="https://github.com/mozap01/localcpa">GitHub</a>
           <a class="nav-hide-sm" href="/quickbooks-alternative/">QuickBooks Alt</a>
           <a href="/ai-agent-bookkeeping/">MCP Guide</a>
         </nav>
+        <button type="button" class="theme-toggle" data-theme-toggle aria-label="Toggle color theme" title="Toggle color theme">
+          <svg class="icon-moon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M21 12.79A9 9 0 1 1 11.21 3a7 7 0 0 0 9.79 9.79z"/>
+          </svg>
+          <svg class="icon-sun" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <circle cx="12" cy="12" r="4.25"/>
+            <path d="M12 2.25v2.25M12 19.5v2.25M4.22 4.22l1.59 1.59M18.19 18.19l1.59 1.59M2.25 12h2.25M19.5 12h2.25M4.22 19.78l1.59-1.59M18.19 5.81l1.59-1.59"/>
+          </svg>
+        </button>
         <a class="nav-cta" href="https://github.com/mozap01/localcpa/releases/latest">Download</a>
       </div>
     </div>
@@ -30,9 +49,9 @@
     <span class="eyebrow">Open-Source Accounting &amp; MCP Comparison</span>
     <h1>LocalCPA vs. Beancount MCP, OpenAccountants &amp; Open-Source Tax Engines</h1>
     <p class="lead">
-      Developers asking Claude Code or Cursor to manage their books locally usually compare plain-text accounting
-      (<strong>Beancount + an MCP wrapper</strong>) with structured SQLite MCP engines like <strong>LocalCPA</strong>.
-      Both keep 100% of your financial data on your machine — here is how they differ and when to pick each.
+      Developers wiring Claude Code or Cursor to their local books usually weigh plain-text accounting
+      (<strong>Beancount + an MCP wrapper</strong>) against a structured SQLite MCP ledger like <strong>LocalCPA</strong>.
+      Both keep every dollar on your own disk. The difference is whether you want to hand-maintain Python importer scripts and <code>.beancount</code> text files in Git, or get enforced <code>$0.00</code> statement tie-outs and IRS tax-line workpapers out of the box.
     </p>
 
     <h2>Comparison Matrix</h2>
@@ -61,7 +80,7 @@
           </tr>
           <tr>
             <td><strong>Bank CSV / PDF Intake &amp; Deduplication</strong></td>
-            <td>Built-in Top-8 bank CSV + optional PDF parser; enforces <code>opening + Σ = closing</code> while separating legitimate same-day repeats from duplicate re-imports</td>
+            <td>Built-in Top-8 bank CSV + digital and scanned PDF parser; enforces <code>opening + Σ = closing</code> while separating real same-day repeats from duplicate re-imports</td>
             <td>Requires writing custom Python <code>beangulp</code> / importer scripts per bank</td>
             <td>Out of scope (expects already-summarized tax totals)</td>
           </tr>
@@ -73,9 +92,9 @@
           </tr>
           <tr>
             <td><strong>US Tax Workpapers &amp; CPA Hand-Off</strong></td>
-            <td>Schedule C, Form 1120, 1120-S, 1065, Schedule E lead sheets + M-1 bridges, <code>1099-NEC</code>, Consolidated <code>1099-B</code>, <code>1040-ES</code> + live-formula <code>.xlsx</code> &amp; SHA-256 <code>.zip</code> binder</td>
+            <td>Schedule C, Form 1120, 1120-S, 1065, Schedule E lead sheets + M-1 bridges, <code>1099-NEC</code>, Consolidated <code>1099-B</code>/<code>1099-DA</code>, <code>1040-ES</code> + live-formula <code>.xlsx</code> &amp; SHA-256 <code>.zip</code> binder</td>
             <td>Fava web charts &amp; BQL CSV exports (no built-in IRS form lead sheets or CPA Excel binder)</td>
-            <td>Full Form 1040 + state schedules (complementary downstream consumer of LocalCPA lead sheets)</td>
+            <td>Full Form 1040 + state schedules (downstream consumer of LocalCPA lead sheets)</td>
           </tr>
           <tr>
             <td><strong>Institutional Accounting &amp; Audit</strong></td>
@@ -85,7 +104,7 @@
           </tr>
           <tr>
             <td><strong>Non-Technical CPA / Client UX</strong></td>
-            <td>Zero-Python Windows <code>.exe</code> &amp; macOS <code>.dmg</code> desktop app + 1-click Connect Claude Desktop</td>
+            <td>Zero-Python Windows <code>.exe</code> &amp; macOS <code>.dmg</code> desktop app + 1-click local AI/voice bundle + 1-click Connect Claude Desktop</td>
             <td>Developer CLI &amp; text editor</td>
             <td>Developer CLI / web app</td>
           </tr>
@@ -103,14 +122,14 @@
       <section class="card">
         <h3>Pick Beancount If...</h3>
         <ul>
-          <li>You specifically want human-edited plain-text <code>.beancount</code> files stored in Git for multi-currency personal net-worth tracking, custom investment lots, and writing custom Python importers.</li>
+          <li>You specifically want human-edited plain-text <code>.beancount</code> files tracked in Git for multi-currency personal net-worth tracking, custom brokerage lot syntax, and your own Python importer scripts.</li>
         </ul>
       </section>
       <section class="card">
         <h3>Pick LocalCPA If...</h3>
         <ul>
-          <li>You want an AI agent (or non-technical CPA) to close US LLC, S-Corp, C-Corp, Partnership, or Rental books out of the box with enforced <code>$0.00</code> statement tie-outs, built-in IRS tax-line lead sheets, <code>1099-NEC</code> / <code>1099-B</code> workpapers, and a CPA-ready Excel <code>.zip</code> binder.</li>
-          <li>Note: LocalCPA is <strong>complementary</strong> to open tax-filing engines (<code>@invaro/opentax</code>, <code>filedcom/opentax</code>) and commercial tax software (Drake, Lacerte, ProConnect, UltraTax) — LocalCPA produces the reconciled books and lead sheets that feed the return.</li>
+          <li>You want an AI agent (or non-technical CPA) to close US LLC, S-Corp, C-Corp, Partnership, or Rental books without writing bank parsers, with enforced <code>$0.00</code> tie-outs, built-in IRS tax-line lead sheets, <code>1099-NEC</code> / <code>1099-B</code> workpapers, and a live-formula Excel <code>.zip</code> binder.</li>
+          <li>LocalCPA pairs cleanly with open tax-filing engines (<code>@invaro/opentax</code>, <code>filedcom/opentax</code>) and commercial tax suites (Drake, Lacerte, ProConnect, UltraTax): LocalCPA reconciles the books and builds the lead sheets that feed the return.</li>
         </ul>
       </section>
     </div>
