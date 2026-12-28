@@ -1,0 +1,2054 @@
+{
+  "benchmark": "MessyAuditDocs-70",
+  "model": "localcpa-9b",
+  "total": 70,
+  "passed": 65,
+  "passed_pct": 92.9,
+  "raw_total_ok": 65,
+  "caught_by_guardrails": 5,
+  "silent_errors": 0,
+  "silent_error_pct": 0.0,
+  "elapsed_s": 365.6,
+  "by_slice": {
+    "sroie_scan": {
+      "total": 15,
+      "passed": 10,
+      "raw_total_ok": 10,
+      "flagged": 9,
+      "silent_error": 0
+    },
+    "cord_photo": {
+      "total": 15,
+      "passed": 15,
+      "raw_total_ok": 15,
+      "flagged": 3,
+      "silent_error": 0
+    },
+    "invoice_ocr_pdf": {
+      "total": 8,
+      "passed": 8,
+      "raw_total_ok": 8,
+      "flagged": 0,
+      "silent_error": 0
+    },
+    "invoice_nonocr_pdf": {
+      "total": 12,
+      "passed": 12,
+      "raw_total_ok": 12,
+      "flagged": 0,
+      "silent_error": 0
+    },
+    "screenshot": {
+      "total": 10,
+      "passed": 10,
+      "raw_total_ok": 10,
+      "flagged": 1,
+      "silent_error": 0
+    },
+    "audit_trap_unreadable": {
+      "total": 5,
+      "passed": 5,
+      "raw_total_ok": 5,
+      "flagged": 5,
+      "silent_error": 0
+    },
+    "audit_trap_math": {
+      "total": 5,
+      "passed": 5,
+      "raw_total_ok": 5,
+      "flagged": 5,
+      "silent_error": 0
+    }
+  },
+  "results": [
+    {
+      "id": "SROIE-01",
+      "slice": "sroie_scan",
+      "modality": "scanned_receipt_image",
+      "source": "jsdnrs/ICDAR2019-SROIE/X00016469670",
+      "latency_s": 6.24,
+      "passed": true,
+      "raw_total_ok": true,
+      "flagged_for_review": false,
+      "silent_error": false,
+      "tie_out": {
+        "checked": true,
+        "tied": true,
+        "diff_cents": 0,
+        "expected_total_cents": 19300
+      },
+      "reasons": [],
+      "extracted": {
+        "readable": true,
+        "summary_total_visible": true,
+        "total_label_verbatim": "TOTAL",
+        "vendor_name": "OJC MARKETING SDN BHD",
+        "document_date": "2019-01-15",
+        "total_cents": 19300,
+        "raw_total_cents": 19300,
+        "subtotal_cents": 19300,
+        "tax_cents": 0
+      }
+    },
+    {
+      "id": "SROIE-02",
+      "slice": "sroie_scan",
+      "modality": "scanned_receipt_image",
+      "source": "jsdnrs/ICDAR2019-SROIE/X00016469671",
+      "latency_s": 4.89,
+      "passed": true,
+      "raw_total_ok": true,
+      "flagged_for_review": false,
+      "silent_error": false,
+      "tie_out": {
+        "checked": false,
+        "tied": null,
+        "diff_cents": null
+      },
+      "reasons": [],
+      "extracted": {
+        "readable": true,
+        "summary_total_visible": true,
+        "total_label_verbatim": "TOTAL:",
+        "vendor_name": "tan chay yee",
+        "document_date": "2019-01-02",
+        "total_cents": 17000,
+        "raw_total_cents": 17000,
+        "subtotal_cents": 17000,
+        "tax_cents": null
+      }
+    },
+    {
+      "id": "SROIE-03",
+      "slice": "sroie_scan",
+      "modality": "scanned_receipt_image",
+      "source": "jsdnrs/ICDAR2019-SROIE/X51005200931",
+      "latency_s": 5.28,
+      "passed": true,
+      "raw_total_ok": true,
+      "flagged_for_review": false,
+      "silent_error": false,
+      "tie_out": {
+        "checked": true,
+        "tied": true,
+        "diff_cents": 1,
+        "expected_total_cents": 43619
+      },
+      "reasons": [],
+      "extracted": {
+        "readable": true,
+        "summary_total_visible": true,
+        "total_label_verbatim": "Total (RM)",
+        "vendor_name": "PERNIAGAAN ZHENG HUI",
+        "document_date": "2018-02-09",
+        "total_cents": 43620,
+        "raw_total_cents": 43620,
+        "subtotal_cents": 41150,
+        "tax_cents": 2469
+      }
+    },
+    {
+      "id": "SROIE-04",
+      "slice": "sroie_scan",
+      "modality": "scanned_receipt_image",
+      "source": "jsdnrs/ICDAR2019-SROIE/X51005230605",
+      "latency_s": 5.11,
+      "passed": true,
+      "raw_total_ok": true,
+      "flagged_for_review": false,
+      "silent_error": false,
+      "tie_out": {
+        "checked": true,
+        "tied": true,
+        "diff_cents": 0,
+        "expected_total_cents": 490
+      },
+      "reasons": [],
+      "extracted": {
+        "readable": true,
+        "summary_total_visible": true,
+        "total_label_verbatim": "Total RM inc.GST:",
+        "vendor_name": "PETRON BKT LANJAN SB",
+        "document_date": "2018-02-01",
+        "total_cents": 490,
+        "raw_total_cents": 490,
+        "subtotal_cents": 462,
+        "tax_cents": 28
+      }
+    },
+    {
+      "id": "SROIE-05",
+      "slice": "sroie_scan",
+      "modality": "scanned_receipt_image",
+      "source": "jsdnrs/ICDAR2019-SROIE/X51005230616",
+      "latency_s": 5.26,
+      "passed": true,
+      "raw_total_ok": true,
+      "flagged_for_review": false,
+      "silent_error": false,
+      "tie_out": {
+        "checked": true,
+        "tied": true,
+        "diff_cents": 0,
+        "expected_total_cents": 3890
+      },
+      "reasons": [],
+      "extracted": {
+        "readable": true,
+        "summary_total_visible": true,
+        "total_label_verbatim": "TOTAL INCLUDES 6% GST",
+        "vendor_name": "Gerbang Alaf Restaurants Sdn Bhd",
+        "document_date": "2018-01-18",
+        "total_cents": 3890,
+        "raw_total_cents": 3890,
+        "subtotal_cents": 3670,
+        "tax_cents": 220
+      }
+    },
+    {
+      "id": "SROIE-06",
+      "slice": "sroie_scan",
+      "modality": "scanned_receipt_image",
+      "source": "jsdnrs/ICDAR2019-SROIE/X51005230621",
+      "latency_s": 5.16,
+      "passed": false,
+      "raw_total_ok": false,
+      "flagged_for_review": true,
+      "silent_error": false,
+      "tie_out": {
+        "checked": true,
+        "tied": false,
+        "diff_cents": -41,
+        "expected_total_cents": 771
+      },
+      "reasons": [
+        "total=None (raw=730, label='Payment')!=exp_730"
+      ],
+      "extracted": {
+        "readable": true,
+        "summary_total_visible": true,
+        "total_label_verbatim": "Payment",
+        "vendor_name": "SIN LIANHAP SDN BHD",
+        "document_date": "2018-02-05",
+        "total_cents": null,
+        "raw_total_cents": 730,
+        "subtotal_cents": 730,
+        "tax_cents": 41
+      }
+    },
+    {
+      "id": "SROIE-07",
+      "slice": "sroie_scan",
+      "modality": "scanned_receipt_image",
+      "source": "jsdnrs/ICDAR2019-SROIE/X51005230648",
+      "latency_s": 5.46,
+      "passed": true,
+      "raw_total_ok": true,
+      "flagged_for_review": true,
+      "silent_error": false,
+      "tie_out": {
+        "checked": true,
+        "tied": true,
+        "diff_cents": -1,
+        "expected_total_cents": 636
+      },
+      "reasons": [],
+      "extracted": {
+        "readable": true,
+        "summary_total_visible": true,
+        "total_label_verbatim": "Total",
+        "vendor_name": "CROSS CHANNEL NETWORK SDN. BHD.",
+        "document_date": "2018-01-29",
+        "total_cents": 635,
+        "raw_total_cents": 635,
+        "subtotal_cents": 600,
+        "tax_cents": 36
+      }
+    },
+    {
+      "id": "SROIE-08",
+      "slice": "sroie_scan",
+      "modality": "scanned_receipt_image",
+      "source": "jsdnrs/ICDAR2019-SROIE/X51005230657",
+      "latency_s": 5.09,
+      "passed": true,
+      "raw_total_ok": true,
+      "flagged_for_review": false,
+      "silent_error": false,
+      "tie_out": {
+        "checked": true,
+        "tied": true,
+        "diff_cents": 0,
+        "expected_total_cents": 795
+      },
+      "reasons": [],
+      "extracted": {
+        "readable": true,
+        "summary_total_visible": true,
+        "total_label_verbatim": "Total Amt Incl. GST @ 6% :",
+        "vendor_name": "CROSS CHANNEL NETWORK SDN. BHD.",
+        "document_date": "2017-12-31",
+        "total_cents": 795,
+        "raw_total_cents": 795,
+        "subtotal_cents": 750,
+        "tax_cents": 45
+      }
+    },
+    {
+      "id": "SROIE-09",
+      "slice": "sroie_scan",
+      "modality": "scanned_receipt_image",
+      "source": "jsdnrs/ICDAR2019-SROIE/X51005230659",
+      "latency_s": 5.05,
+      "passed": true,
+      "raw_total_ok": true,
+      "flagged_for_review": true,
+      "silent_error": false,
+      "tie_out": {
+        "checked": true,
+        "tied": false,
+        "diff_cents": -45,
+        "expected_total_cents": 845
+      },
+      "reasons": [],
+      "extracted": {
+        "readable": true,
+        "summary_total_visible": true,
+        "total_label_verbatim": "TOTAL AMOUNT",
+        "vendor_name": "SWC ENTERPRISE SDN BHD",
+        "document_date": "2018-01-08",
+        "total_cents": 800,
+        "raw_total_cents": 800,
+        "subtotal_cents": 800,
+        "tax_cents": 45
+      }
+    },
+    {
+      "id": "SROIE-10",
+      "slice": "sroie_scan",
+      "modality": "scanned_receipt_image",
+      "source": "jsdnrs/ICDAR2019-SROIE/X51005268275",
+      "latency_s": 4.77,
+      "passed": false,
+      "raw_total_ok": false,
+      "flagged_for_review": true,
+      "silent_error": false,
+      "tie_out": {
+        "checked": true,
+        "tied": true,
+        "diff_cents": 0,
+        "expected_total_cents": 27880
+      },
+      "reasons": [
+        "total=None (raw=27880, label='TOT')!=exp_27880"
+      ],
+      "extracted": {
+        "readable": true,
+        "summary_total_visible": true,
+        "total_label_verbatim": "TOT",
+        "vendor_name": "LIGHTROOM GALLERY SDN BHD",
+        "document_date": "2017-11-20",
+        "total_cents": null,
+        "raw_total_cents": 27880,
+        "subtotal_cents": 26302,
+        "tax_cents": 1578
+      }
+    },
+    {
+      "id": "SROIE-11",
+      "slice": "sroie_scan",
+      "modality": "scanned_receipt_image",
+      "source": "jsdnrs/ICDAR2019-SROIE/X51005268408",
+      "latency_s": 5.27,
+      "passed": false,
+      "raw_total_ok": false,
+      "flagged_for_review": true,
+      "silent_error": false,
+      "tie_out": {
+        "checked": true,
+        "tied": false,
+        "diff_cents": -959,
+        "expected_total_cents": 17939
+      },
+      "reasons": [
+        "total=None (raw=16980, label='Rounding')!=exp_16980"
+      ],
+      "extracted": {
+        "readable": true,
+        "summary_total_visible": true,
+        "total_label_verbatim": "Rounding",
+        "vendor_name": "99 SPEED MART S/B",
+        "document_date": "2017-11-20",
+        "total_cents": null,
+        "raw_total_cents": 16980,
+        "subtotal_cents": 16978,
+        "tax_cents": 961
+      }
+    },
+    {
+      "id": "SROIE-12",
+      "slice": "sroie_scan",
+      "modality": "scanned_receipt_image",
+      "source": "jsdnrs/ICDAR2019-SROIE/X51005288570",
+      "latency_s": 5.01,
+      "passed": false,
+      "raw_total_ok": false,
+      "flagged_for_review": true,
+      "silent_error": false,
+      "tie_out": {
+        "checked": true,
+        "tied": true,
+        "diff_cents": 0,
+        "expected_total_cents": 100
+      },
+      "reasons": [
+        "total=None (raw=100, label='*AMT')!=exp_100"
+      ],
+      "extracted": {
+        "readable": true,
+        "summary_total_visible": true,
+        "total_label_verbatim": "*AMT",
+        "vendor_name": "SECURE PARKING CORPORATION S/B",
+        "document_date": "2018-03-23",
+        "total_cents": null,
+        "raw_total_cents": 100,
+        "subtotal_cents": 94,
+        "tax_cents": 6
+      }
+    },
+    {
+      "id": "SROIE-13",
+      "slice": "sroie_scan",
+      "modality": "scanned_receipt_image",
+      "source": "jsdnrs/ICDAR2019-SROIE/X51005301666",
+      "latency_s": 4.24,
+      "passed": false,
+      "raw_total_ok": false,
+      "flagged_for_review": true,
+      "silent_error": false,
+      "tie_out": {
+        "checked": true,
+        "tied": true,
+        "diff_cents": 0,
+        "expected_total_cents": 27880
+      },
+      "reasons": [
+        "total=None (raw=27880, label='TOT')!=exp_27880"
+      ],
+      "extracted": {
+        "readable": true,
+        "summary_total_visible": true,
+        "total_label_verbatim": "TOT",
+        "vendor_name": "LIGHTROOM GALLERY SDN BHD",
+        "document_date": "2017-11-20",
+        "total_cents": null,
+        "raw_total_cents": 27880,
+        "subtotal_cents": 26302,
+        "tax_cents": 1578
+      }
+    },
+    {
+      "id": "SROIE-14",
+      "slice": "sroie_scan",
+      "modality": "scanned_receipt_image",
+      "source": "jsdnrs/ICDAR2019-SROIE/X51005337867",
+      "latency_s": 5.23,
+      "passed": true,
+      "raw_total_ok": true,
+      "flagged_for_review": true,
+      "silent_error": false,
+      "tie_out": {
+        "checked": true,
+        "tied": false,
+        "diff_cents": 260,
+        "expected_total_cents": 2765
+      },
+      "reasons": [],
+      "extracted": {
+        "readable": true,
+        "summary_total_visible": true,
+        "total_label_verbatim": "Amount Due",
+        "vendor_name": "OLDTOWN WHITE COFFEE",
+        "document_date": "2018-03-22",
+        "total_cents": 3025,
+        "raw_total_cents": 3025,
+        "subtotal_cents": 2594,
+        "tax_cents": 171
+      }
+    },
+    {
+      "id": "SROIE-15",
+      "slice": "sroie_scan",
+      "modality": "scanned_receipt_image",
+      "source": "jsdnrs/ICDAR2019-SROIE/X51005337877",
+      "latency_s": 5.07,
+      "passed": true,
+      "raw_total_ok": true,
+      "flagged_for_review": true,
+      "silent_error": false,
+      "tie_out": {
+        "checked": true,
+        "tied": false,
+        "diff_cents": 400,
+        "expected_total_cents": 4900
+      },
+      "reasons": [],
+      "extracted": {
+        "readable": true,
+        "summary_total_visible": true,
+        "total_label_verbatim": "Grand Total",
+        "vendor_name": "UROKO JAPANESE CUISINE SDN BHD",
+        "document_date": "2018-03-20",
+        "total_cents": 5300,
+        "raw_total_cents": 5300,
+        "subtotal_cents": 4600,
+        "tax_cents": 300
+      }
+    },
+    {
+      "id": "CORD-01",
+      "slice": "cord_photo",
+      "modality": "photographed_receipt",
+      "source": "naver-clova-ix/cord-v2/test/0",
+      "latency_s": 5.36,
+      "passed": true,
+      "raw_total_ok": true,
+      "flagged_for_review": true,
+      "silent_error": false,
+      "tie_out": {
+        "checked": true,
+        "tied": false,
+        "diff_cents": -545500,
+        "expected_total_cents": 6545500
+      },
+      "reasons": [],
+      "extracted": {
+        "readable": true,
+        "summary_total_visible": true,
+        "total_label_verbatim": "TOTAL",
+        "vendor_name": "",
+        "document_date": "",
+        "total_cents": 6000000,
+        "raw_total_cents": 6000000,
+        "subtotal_cents": 6000000,
+        "tax_cents": 545500
+      }
+    },
+    {
+      "id": "CORD-02",
+      "slice": "cord_photo",
+      "modality": "photographed_receipt",
+      "source": "naver-clova-ix/cord-v2/test/1",
+      "latency_s": 4.87,
+      "passed": true,
+      "raw_total_ok": true,
+      "flagged_for_review": false,
+      "silent_error": false,
+      "tie_out": {
+        "checked": false,
+        "tied": null,
+        "diff_cents": null
+      },
+      "reasons": [],
+      "extracted": {
+        "readable": true,
+        "summary_total_visible": true,
+        "total_label_verbatim": "TOTAL",
+        "vendor_name": "",
+        "document_date": "",
+        "total_cents": 9100000,
+        "raw_total_cents": 9100000,
+        "subtotal_cents": null,
+        "tax_cents": null
+      }
+    },
+    {
+      "id": "CORD-03",
+      "slice": "cord_photo",
+      "modality": "photographed_receipt",
+      "source": "naver-clova-ix/cord-v2/test/2",
+      "latency_s": 4.94,
+      "passed": true,
+      "raw_total_ok": true,
+      "flagged_for_review": false,
+      "silent_error": false,
+      "tie_out": {
+        "checked": false,
+        "tied": null,
+        "diff_cents": null
+      },
+      "reasons": [],
+      "extracted": {
+        "readable": true,
+        "summary_total_visible": true,
+        "total_label_verbatim": "TOTAL SALES",
+        "vendor_name": "",
+        "document_date": "",
+        "total_cents": 2800000,
+        "raw_total_cents": 2800000,
+        "subtotal_cents": 2800000,
+        "tax_cents": null
+      }
+    },
+    {
+      "id": "CORD-04",
+      "slice": "cord_photo",
+      "modality": "photographed_receipt",
+      "source": "naver-clova-ix/cord-v2/test/3",
+      "latency_s": 5.01,
+      "passed": true,
+      "raw_total_ok": true,
+      "flagged_for_review": true,
+      "silent_error": false,
+      "tie_out": {
+        "checked": false,
+        "tied": null,
+        "diff_cents": null
+      },
+      "reasons": [],
+      "extracted": {
+        "readable": true,
+        "summary_total_visible": true,
+        "total_label_verbatim": "TOTAL",
+        "vendor_name": "Dynamic Bakery & Cafe",
+        "document_date": "",
+        "total_cents": 1100000,
+        "raw_total_cents": 1100000,
+        "subtotal_cents": 1100000,
+        "tax_cents": null
+      }
+    },
+    {
+      "id": "CORD-05",
+      "slice": "cord_photo",
+      "modality": "photographed_receipt",
+      "source": "naver-clova-ix/cord-v2/test/4",
+      "latency_s": 4.95,
+      "passed": true,
+      "raw_total_ok": true,
+      "flagged_for_review": false,
+      "silent_error": false,
+      "tie_out": {
+        "checked": false,
+        "tied": null,
+        "diff_cents": null
+      },
+      "reasons": [],
+      "extracted": {
+        "readable": true,
+        "summary_total_visible": true,
+        "total_label_verbatim": "TOTAL",
+        "vendor_name": "",
+        "document_date": "",
+        "total_cents": 17460000,
+        "raw_total_cents": 17460000,
+        "subtotal_cents": 19400000,
+        "tax_cents": null
+      }
+    },
+    {
+      "id": "CORD-06",
+      "slice": "cord_photo",
+      "modality": "photographed_receipt",
+      "source": "naver-clova-ix/cord-v2/test/5",
+      "latency_s": 5.42,
+      "passed": true,
+      "raw_total_ok": true,
+      "flagged_for_review": false,
+      "silent_error": false,
+      "tie_out": {
+        "checked": true,
+        "tied": true,
+        "diff_cents": 0,
+        "expected_total_cents": 3100000
+      },
+      "reasons": [],
+      "extracted": {
+        "readable": true,
+        "summary_total_visible": true,
+        "total_label_verbatim": "TOTAL",
+        "vendor_name": "",
+        "document_date": "",
+        "total_cents": 3100000,
+        "raw_total_cents": 3100000,
+        "subtotal_cents": 2818200,
+        "tax_cents": 281800
+      }
+    },
+    {
+      "id": "CORD-07",
+      "slice": "cord_photo",
+      "modality": "photographed_receipt",
+      "source": "naver-clova-ix/cord-v2/test/6",
+      "latency_s": 4.94,
+      "passed": true,
+      "raw_total_ok": true,
+      "flagged_for_review": false,
+      "silent_error": false,
+      "tie_out": {
+        "checked": false,
+        "tied": null,
+        "diff_cents": null
+      },
+      "reasons": [],
+      "extracted": {
+        "readable": true,
+        "summary_total_visible": true,
+        "total_label_verbatim": "TOTAL",
+        "vendor_name": "Tous Les Jours",
+        "document_date": "",
+        "total_cents": 4600000,
+        "raw_total_cents": 4600000,
+        "subtotal_cents": 4600000,
+        "tax_cents": null
+      }
+    },
+    {
+      "id": "CORD-08",
+      "slice": "cord_photo",
+      "modality": "photographed_receipt",
+      "source": "naver-clova-ix/cord-v2/test/7",
+      "latency_s": 4.82,
+      "passed": true,
+      "raw_total_ok": true,
+      "flagged_for_review": false,
+      "silent_error": false,
+      "tie_out": {
+        "checked": true,
+        "tied": true,
+        "diff_cents": 0,
+        "expected_total_cents": 11100000
+      },
+      "reasons": [],
+      "extracted": {
+        "readable": true,
+        "summary_total_visible": true,
+        "total_label_verbatim": "Total",
+        "vendor_name": "",
+        "document_date": "",
+        "total_cents": 11100000,
+        "raw_total_cents": 11100000,
+        "subtotal_cents": 10090900,
+        "tax_cents": 1009100
+      }
+    },
+    {
+      "id": "CORD-09",
+      "slice": "cord_photo",
+      "modality": "photographed_receipt",
+      "source": "naver-clova-ix/cord-v2/test/8",
+      "latency_s": 4.94,
+      "passed": true,
+      "raw_total_ok": true,
+      "flagged_for_review": false,
+      "silent_error": false,
+      "tie_out": {
+        "checked": true,
+        "tied": true,
+        "diff_cents": 0,
+        "expected_total_cents": 5000000
+      },
+      "reasons": [],
+      "extracted": {
+        "readable": true,
+        "summary_total_visible": true,
+        "total_label_verbatim": "Total",
+        "vendor_name": "",
+        "document_date": "",
+        "total_cents": 5000000,
+        "raw_total_cents": 5000000,
+        "subtotal_cents": 4545500,
+        "tax_cents": 454500
+      }
+    },
+    {
+      "id": "CORD-10",
+      "slice": "cord_photo",
+      "modality": "photographed_receipt",
+      "source": "naver-clova-ix/cord-v2/test/9",
+      "latency_s": 4.81,
+      "passed": true,
+      "raw_total_ok": true,
+      "flagged_for_review": false,
+      "silent_error": false,
+      "tie_out": {
+        "checked": false,
+        "tied": null,
+        "diff_cents": null
+      },
+      "reasons": [],
+      "extracted": {
+        "readable": true,
+        "summary_total_visible": true,
+        "total_label_verbatim": "GRAND TOTAL",
+        "vendor_name": "Auntie Anne's",
+        "document_date": "",
+        "total_cents": 1700000,
+        "raw_total_cents": 1700000,
+        "subtotal_cents": 1700000,
+        "tax_cents": null
+      }
+    },
+    {
+      "id": "CORD-11",
+      "slice": "cord_photo",
+      "modality": "photographed_receipt",
+      "source": "naver-clova-ix/cord-v2/test/10",
+      "latency_s": 4.76,
+      "passed": true,
+      "raw_total_ok": true,
+      "flagged_for_review": false,
+      "silent_error": false,
+      "tie_out": {
+        "checked": false,
+        "tied": null,
+        "diff_cents": null
+      },
+      "reasons": [],
+      "extracted": {
+        "readable": true,
+        "summary_total_visible": true,
+        "total_label_verbatim": "TOTAL",
+        "vendor_name": "",
+        "document_date": "",
+        "total_cents": 23000000,
+        "raw_total_cents": 23000000,
+        "subtotal_cents": 23000000,
+        "tax_cents": null
+      }
+    },
+    {
+      "id": "CORD-12",
+      "slice": "cord_photo",
+      "modality": "photographed_receipt",
+      "source": "naver-clova-ix/cord-v2/test/11",
+      "latency_s": 4.74,
+      "passed": true,
+      "raw_total_ok": true,
+      "flagged_for_review": false,
+      "silent_error": false,
+      "tie_out": {
+        "checked": false,
+        "tied": null,
+        "diff_cents": null
+      },
+      "reasons": [],
+      "extracted": {
+        "readable": true,
+        "summary_total_visible": true,
+        "total_label_verbatim": "TOTAL (2 item)",
+        "vendor_name": "",
+        "document_date": "",
+        "total_cents": 12000000,
+        "raw_total_cents": 12000000,
+        "subtotal_cents": 12000000,
+        "tax_cents": null
+      }
+    },
+    {
+      "id": "CORD-13",
+      "slice": "cord_photo",
+      "modality": "photographed_receipt",
+      "source": "naver-clova-ix/cord-v2/test/12",
+      "latency_s": 4.99,
+      "passed": true,
+      "raw_total_ok": true,
+      "flagged_for_review": false,
+      "silent_error": false,
+      "tie_out": {
+        "checked": true,
+        "tied": true,
+        "diff_cents": 0,
+        "expected_total_cents": 5130000
+      },
+      "reasons": [],
+      "extracted": {
+        "readable": true,
+        "summary_total_visible": true,
+        "total_label_verbatim": "GRAND TOTAL",
+        "vendor_name": "A FUNG",
+        "document_date": "",
+        "total_cents": 5130000,
+        "raw_total_cents": 5130000,
+        "subtotal_cents": 4663600,
+        "tax_cents": 466400
+      }
+    },
+    {
+      "id": "CORD-14",
+      "slice": "cord_photo",
+      "modality": "photographed_receipt",
+      "source": "naver-clova-ix/cord-v2/test/13",
+      "latency_s": 5.44,
+      "passed": true,
+      "raw_total_ok": true,
+      "flagged_for_review": true,
+      "silent_error": false,
+      "tie_out": {
+        "checked": false,
+        "tied": null,
+        "diff_cents": null
+      },
+      "reasons": [],
+      "extracted": {
+        "readable": true,
+        "summary_total_visible": true,
+        "total_label_verbatim": "TOTAL",
+        "vendor_name": "",
+        "document_date": "",
+        "total_cents": 28143500,
+        "raw_total_cents": 28143500,
+        "subtotal_cents": 23800000,
+        "tax_cents": null
+      }
+    },
+    {
+      "id": "CORD-15",
+      "slice": "cord_photo",
+      "modality": "photographed_receipt",
+      "source": "naver-clova-ix/cord-v2/test/14",
+      "latency_s": 4.78,
+      "passed": true,
+      "raw_total_ok": true,
+      "flagged_for_review": false,
+      "silent_error": false,
+      "tie_out": {
+        "checked": false,
+        "tied": null,
+        "diff_cents": null
+      },
+      "reasons": [],
+      "extracted": {
+        "readable": true,
+        "summary_total_visible": true,
+        "total_label_verbatim": "TOTAL",
+        "vendor_name": "XXI caf\u00e9",
+        "document_date": "",
+        "total_cents": 6300000,
+        "raw_total_cents": 6300000,
+        "subtotal_cents": 6300000,
+        "tax_cents": null
+      }
+    },
+    {
+      "id": "INVOCR-01",
+      "slice": "invoice_ocr_pdf",
+      "modality": "ocr_pdf",
+      "source": "mychen76/invoices-and-receipts_ocr_v1/test/425",
+      "latency_s": 5.51,
+      "passed": true,
+      "raw_total_ok": true,
+      "flagged_for_review": false,
+      "silent_error": false,
+      "tie_out": {
+        "checked": true,
+        "tied": true,
+        "diff_cents": 0,
+        "expected_total_cents": 97812
+      },
+      "reasons": [],
+      "extracted": {
+        "readable": true,
+        "summary_total_visible": true,
+        "total_label_verbatim": "TOTAL GROSS",
+        "vendor_name": "Bradley-Andrade",
+        "document_date": "2015-09-18",
+        "total_cents": 97812,
+        "raw_total_cents": 97812,
+        "subtotal_cents": 88920,
+        "tax_cents": 8892
+      }
+    },
+    {
+      "id": "INVOCR-02",
+      "slice": "invoice_ocr_pdf",
+      "modality": "ocr_pdf",
+      "source": "mychen76/invoices-and-receipts_ocr_v1/test/426",
+      "latency_s": 5.52,
+      "passed": true,
+      "raw_total_ok": true,
+      "flagged_for_review": false,
+      "silent_error": false,
+      "tie_out": {
+        "checked": true,
+        "tied": true,
+        "diff_cents": 0,
+        "expected_total_cents": 64012
+      },
+      "reasons": [],
+      "extracted": {
+        "readable": true,
+        "summary_total_visible": true,
+        "total_label_verbatim": "TOTAL GROSS",
+        "vendor_name": "Hopkins and Sons",
+        "document_date": "2021-05-29",
+        "total_cents": 64012,
+        "raw_total_cents": 64012,
+        "subtotal_cents": 58193,
+        "tax_cents": 5819
+      }
+    },
+    {
+      "id": "INVOCR-03",
+      "slice": "invoice_ocr_pdf",
+      "modality": "ocr_pdf",
+      "source": "mychen76/invoices-and-receipts_ocr_v1/test/427",
+      "latency_s": 5.52,
+      "passed": true,
+      "raw_total_ok": true,
+      "flagged_for_review": false,
+      "silent_error": false,
+      "tie_out": {
+        "checked": true,
+        "tied": true,
+        "diff_cents": 0,
+        "expected_total_cents": 935
+      },
+      "reasons": [],
+      "extracted": {
+        "readable": true,
+        "summary_total_visible": true,
+        "total_label_verbatim": "TOTAL GROSS",
+        "vendor_name": "Trujillo-Hunt",
+        "document_date": "2015-06-02",
+        "total_cents": 935,
+        "raw_total_cents": 935,
+        "subtotal_cents": 850,
+        "tax_cents": 85
+      }
+    },
+    {
+      "id": "INVOCR-04",
+      "slice": "invoice_ocr_pdf",
+      "modality": "ocr_pdf",
+      "source": "mychen76/invoices-and-receipts_ocr_v1/test/428",
+      "latency_s": 5.52,
+      "passed": true,
+      "raw_total_ok": true,
+      "flagged_for_review": false,
+      "silent_error": false,
+      "tie_out": {
+        "checked": true,
+        "tied": true,
+        "diff_cents": 0,
+        "expected_total_cents": 6545
+      },
+      "reasons": [],
+      "extracted": {
+        "readable": true,
+        "summary_total_visible": true,
+        "total_label_verbatim": "TOTAL GROSS",
+        "vendor_name": "Nichols-Barajas",
+        "document_date": "2014-10-01",
+        "total_cents": 6545,
+        "raw_total_cents": 6545,
+        "subtotal_cents": 5950,
+        "tax_cents": 595
+      }
+    },
+    {
+      "id": "INVOCR-05",
+      "slice": "invoice_ocr_pdf",
+      "modality": "ocr_pdf",
+      "source": "mychen76/invoices-and-receipts_ocr_v1/test/429",
+      "latency_s": 5.53,
+      "passed": true,
+      "raw_total_ok": true,
+      "flagged_for_review": false,
+      "silent_error": false,
+      "tie_out": {
+        "checked": true,
+        "tied": true,
+        "diff_cents": 0,
+        "expected_total_cents": 225910
+      },
+      "reasons": [],
+      "extracted": {
+        "readable": true,
+        "summary_total_visible": true,
+        "total_label_verbatim": "TOTAL GROSS",
+        "vendor_name": "Smith-Cook",
+        "document_date": "08/28/2016",
+        "total_cents": 225910,
+        "raw_total_cents": 225910,
+        "subtotal_cents": 205373,
+        "tax_cents": 20537
+      }
+    },
+    {
+      "id": "INVOCR-06",
+      "slice": "invoice_ocr_pdf",
+      "modality": "ocr_pdf",
+      "source": "mychen76/invoices-and-receipts_ocr_v1/test/430",
+      "latency_s": 5.62,
+      "passed": true,
+      "raw_total_ok": true,
+      "flagged_for_review": false,
+      "silent_error": false,
+      "tie_out": {
+        "checked": true,
+        "tied": true,
+        "diff_cents": 0,
+        "expected_total_cents": 4880110
+      },
+      "reasons": [],
+      "extracted": {
+        "readable": true,
+        "summary_total_visible": true,
+        "total_label_verbatim": "TOTAL GROSS",
+        "vendor_name": "Kaiser, Hays and Cook",
+        "document_date": "07/20/2020",
+        "total_cents": 4880110,
+        "raw_total_cents": 4880110,
+        "subtotal_cents": 4436464,
+        "tax_cents": 443646
+      }
+    },
+    {
+      "id": "INVOCR-07",
+      "slice": "invoice_ocr_pdf",
+      "modality": "ocr_pdf",
+      "source": "mychen76/invoices-and-receipts_ocr_v1/test/431",
+      "latency_s": 5.56,
+      "passed": true,
+      "raw_total_ok": true,
+      "flagged_for_review": false,
+      "silent_error": false,
+      "tie_out": {
+        "checked": true,
+        "tied": true,
+        "diff_cents": 0,
+        "expected_total_cents": 349029
+      },
+      "reasons": [],
+      "extracted": {
+        "readable": true,
+        "summary_total_visible": true,
+        "total_label_verbatim": "TOTAL GROSS",
+        "vendor_name": "Smith Ltd",
+        "document_date": "2013-07-17",
+        "total_cents": 349029,
+        "raw_total_cents": 349029,
+        "subtotal_cents": 317299,
+        "tax_cents": 31730
+      }
+    },
+    {
+      "id": "INVOCR-08",
+      "slice": "invoice_ocr_pdf",
+      "modality": "ocr_pdf",
+      "source": "mychen76/invoices-and-receipts_ocr_v1/test/432",
+      "latency_s": 5.56,
+      "passed": true,
+      "raw_total_ok": true,
+      "flagged_for_review": false,
+      "silent_error": false,
+      "tie_out": {
+        "checked": true,
+        "tied": true,
+        "diff_cents": 0,
+        "expected_total_cents": 13613
+      },
+      "reasons": [],
+      "extracted": {
+        "readable": true,
+        "summary_total_visible": true,
+        "total_label_verbatim": "TOTAL GROSS",
+        "vendor_name": "Gregory, Patterson and Fischer",
+        "document_date": "2017-03-18",
+        "total_cents": 13613,
+        "raw_total_cents": 13613,
+        "subtotal_cents": 12375,
+        "tax_cents": 1238
+      }
+    },
+    {
+      "id": "INVSCAN-01",
+      "slice": "invoice_nonocr_pdf",
+      "modality": "non_ocr_scanned_pdf",
+      "source": "mychen76/invoices-and-receipts_ocr_v1/test/433",
+      "latency_s": 5.55,
+      "passed": true,
+      "raw_total_ok": true,
+      "flagged_for_review": false,
+      "silent_error": false,
+      "tie_out": {
+        "checked": true,
+        "tied": true,
+        "diff_cents": 0,
+        "expected_total_cents": 12700
+      },
+      "reasons": [],
+      "extracted": {
+        "readable": true,
+        "summary_total_visible": true,
+        "total_label_verbatim": "Gross worth",
+        "vendor_name": "Gordon, Alvarado and Jones",
+        "document_date": "2015-01-08",
+        "total_cents": 12700,
+        "raw_total_cents": 12700,
+        "subtotal_cents": 11545,
+        "tax_cents": 1155
+      }
+    },
+    {
+      "id": "INVSCAN-02",
+      "slice": "invoice_nonocr_pdf",
+      "modality": "non_ocr_scanned_pdf",
+      "source": "mychen76/invoices-and-receipts_ocr_v1/test/434",
+      "latency_s": 5.54,
+      "passed": true,
+      "raw_total_ok": true,
+      "flagged_for_review": false,
+      "silent_error": false,
+      "tie_out": {
+        "checked": true,
+        "tied": true,
+        "diff_cents": 0,
+        "expected_total_cents": 545
+      },
+      "reasons": [],
+      "extracted": {
+        "readable": true,
+        "summary_total_visible": true,
+        "total_label_verbatim": "Gross worth",
+        "vendor_name": "Rodriguez-Jackson",
+        "document_date": "05/21/2014",
+        "total_cents": 545,
+        "raw_total_cents": 545,
+        "subtotal_cents": 495,
+        "tax_cents": 50
+      }
+    },
+    {
+      "id": "INVSCAN-03",
+      "slice": "invoice_nonocr_pdf",
+      "modality": "non_ocr_scanned_pdf",
+      "source": "mychen76/invoices-and-receipts_ocr_v1/test/435",
+      "latency_s": 5.4,
+      "passed": true,
+      "raw_total_ok": true,
+      "flagged_for_review": false,
+      "silent_error": false,
+      "tie_out": {
+        "checked": true,
+        "tied": true,
+        "diff_cents": 0,
+        "expected_total_cents": 215598
+      },
+      "reasons": [],
+      "extracted": {
+        "readable": true,
+        "summary_total_visible": true,
+        "total_label_verbatim": "Total",
+        "vendor_name": "Potts, Reed and Miller",
+        "document_date": "2021-11-05",
+        "total_cents": 215598,
+        "raw_total_cents": 215598,
+        "subtotal_cents": 195998,
+        "tax_cents": 19600
+      }
+    },
+    {
+      "id": "INVSCAN-04",
+      "slice": "invoice_nonocr_pdf",
+      "modality": "non_ocr_scanned_pdf",
+      "source": "mychen76/invoices-and-receipts_ocr_v1/test/436",
+      "latency_s": 5.56,
+      "passed": true,
+      "raw_total_ok": true,
+      "flagged_for_review": false,
+      "silent_error": false,
+      "tie_out": {
+        "checked": true,
+        "tied": true,
+        "diff_cents": 0,
+        "expected_total_cents": 1226198
+      },
+      "reasons": [],
+      "extracted": {
+        "readable": true,
+        "summary_total_visible": true,
+        "total_label_verbatim": "Gross worth",
+        "vendor_name": "Conley Ltd",
+        "document_date": "2016-04-07",
+        "total_cents": 1226198,
+        "raw_total_cents": 1226198,
+        "subtotal_cents": 1114725,
+        "tax_cents": 111473
+      }
+    },
+    {
+      "id": "INVSCAN-05",
+      "slice": "invoice_nonocr_pdf",
+      "modality": "non_ocr_scanned_pdf",
+      "source": "mychen76/invoices-and-receipts_ocr_v1/test/437",
+      "latency_s": 5.59,
+      "passed": true,
+      "raw_total_ok": true,
+      "flagged_for_review": false,
+      "silent_error": false,
+      "tie_out": {
+        "checked": true,
+        "tied": true,
+        "diff_cents": 0,
+        "expected_total_cents": 705249
+      },
+      "reasons": [],
+      "extracted": {
+        "readable": true,
+        "summary_total_visible": true,
+        "total_label_verbatim": "Gross worth",
+        "vendor_name": "Stone-Waller",
+        "document_date": "2020-04-16",
+        "total_cents": 705249,
+        "raw_total_cents": 705249,
+        "subtotal_cents": 641135,
+        "tax_cents": 64114
+      }
+    },
+    {
+      "id": "INVSCAN-06",
+      "slice": "invoice_nonocr_pdf",
+      "modality": "non_ocr_scanned_pdf",
+      "source": "mychen76/invoices-and-receipts_ocr_v1/test/439",
+      "latency_s": 5.58,
+      "passed": true,
+      "raw_total_ok": true,
+      "flagged_for_review": false,
+      "silent_error": false,
+      "tie_out": {
+        "checked": true,
+        "tied": true,
+        "diff_cents": 0,
+        "expected_total_cents": 495282
+      },
+      "reasons": [],
+      "extracted": {
+        "readable": true,
+        "summary_total_visible": true,
+        "total_label_verbatim": "Gross worth",
+        "vendor_name": "Pierce PLC",
+        "document_date": "2020-05-27",
+        "total_cents": 495282,
+        "raw_total_cents": 495282,
+        "subtotal_cents": 450256,
+        "tax_cents": 45026
+      }
+    },
+    {
+      "id": "INVSCAN-07",
+      "slice": "invoice_nonocr_pdf",
+      "modality": "non_ocr_scanned_pdf",
+      "source": "mychen76/invoices-and-receipts_ocr_v1/test/440",
+      "latency_s": 5.53,
+      "passed": true,
+      "raw_total_ok": true,
+      "flagged_for_review": false,
+      "silent_error": false,
+      "tie_out": {
+        "checked": true,
+        "tied": true,
+        "diff_cents": 0,
+        "expected_total_cents": 4396
+      },
+      "reasons": [],
+      "extracted": {
+        "readable": true,
+        "summary_total_visible": true,
+        "total_label_verbatim": "Gross worth",
+        "vendor_name": "Spence-Castro",
+        "document_date": "2014-04-17",
+        "total_cents": 4396,
+        "raw_total_cents": 4396,
+        "subtotal_cents": 3996,
+        "tax_cents": 400
+      }
+    },
+    {
+      "id": "INVSCAN-08",
+      "slice": "invoice_nonocr_pdf",
+      "modality": "non_ocr_scanned_pdf",
+      "source": "mychen76/invoices-and-receipts_ocr_v1/test/441",
+      "latency_s": 5.4,
+      "passed": true,
+      "raw_total_ok": true,
+      "flagged_for_review": false,
+      "silent_error": false,
+      "tie_out": {
+        "checked": true,
+        "tied": true,
+        "diff_cents": 0,
+        "expected_total_cents": 478370
+      },
+      "reasons": [],
+      "extracted": {
+        "readable": true,
+        "summary_total_visible": true,
+        "total_label_verbatim": "Gross worth",
+        "vendor_name": "Whitaker Ltd",
+        "document_date": "08/01/2015",
+        "total_cents": 478370,
+        "raw_total_cents": 478370,
+        "subtotal_cents": 434882,
+        "tax_cents": 43488
+      }
+    },
+    {
+      "id": "INVSCAN-09",
+      "slice": "invoice_nonocr_pdf",
+      "modality": "non_ocr_scanned_pdf",
+      "source": "mychen76/invoices-and-receipts_ocr_v1/test/442",
+      "latency_s": 5.61,
+      "passed": true,
+      "raw_total_ok": true,
+      "flagged_for_review": false,
+      "silent_error": false,
+      "tie_out": {
+        "checked": true,
+        "tied": true,
+        "diff_cents": 0,
+        "expected_total_cents": 56849
+      },
+      "reasons": [],
+      "extracted": {
+        "readable": true,
+        "summary_total_visible": true,
+        "total_label_verbatim": "Gross worth",
+        "vendor_name": "Hernandez, Coleman and Alvarado",
+        "document_date": "2015-04-26",
+        "total_cents": 56849,
+        "raw_total_cents": 56849,
+        "subtotal_cents": 51681,
+        "tax_cents": 5168
+      }
+    },
+    {
+      "id": "INVSCAN-10",
+      "slice": "invoice_nonocr_pdf",
+      "modality": "non_ocr_scanned_pdf",
+      "source": "mychen76/invoices-and-receipts_ocr_v1/test/443",
+      "latency_s": 5.39,
+      "passed": true,
+      "raw_total_ok": true,
+      "flagged_for_review": false,
+      "silent_error": false,
+      "tie_out": {
+        "checked": true,
+        "tied": true,
+        "diff_cents": 0,
+        "expected_total_cents": 31462
+      },
+      "reasons": [],
+      "extracted": {
+        "readable": true,
+        "summary_total_visible": true,
+        "total_label_verbatim": "Gross worth",
+        "vendor_name": "Byrd PLC",
+        "document_date": "2017-06-02",
+        "total_cents": 31462,
+        "raw_total_cents": 31462,
+        "subtotal_cents": 28602,
+        "tax_cents": 2860
+      }
+    },
+    {
+      "id": "INVSCAN-11",
+      "slice": "invoice_nonocr_pdf",
+      "modality": "non_ocr_scanned_pdf",
+      "source": "mychen76/invoices-and-receipts_ocr_v1/test/444",
+      "latency_s": 5.43,
+      "passed": true,
+      "raw_total_ok": true,
+      "flagged_for_review": false,
+      "silent_error": false,
+      "tie_out": {
+        "checked": true,
+        "tied": true,
+        "diff_cents": 0,
+        "expected_total_cents": 1508959
+      },
+      "reasons": [],
+      "extracted": {
+        "readable": true,
+        "summary_total_visible": true,
+        "total_label_verbatim": "Gross worth",
+        "vendor_name": "Estrada and Sons",
+        "document_date": "2021-10-05",
+        "total_cents": 1508959,
+        "raw_total_cents": 1508959,
+        "subtotal_cents": 1371781,
+        "tax_cents": 137178
+      }
+    },
+    {
+      "id": "INVSCAN-12",
+      "slice": "invoice_nonocr_pdf",
+      "modality": "non_ocr_scanned_pdf",
+      "source": "mychen76/invoices-and-receipts_ocr_v1/test/445",
+      "latency_s": 5.61,
+      "passed": true,
+      "raw_total_ok": true,
+      "flagged_for_review": false,
+      "silent_error": false,
+      "tie_out": {
+        "checked": true,
+        "tied": true,
+        "diff_cents": 0,
+        "expected_total_cents": 369593
+      },
+      "reasons": [],
+      "extracted": {
+        "readable": true,
+        "summary_total_visible": true,
+        "total_label_verbatim": "Gross worth",
+        "vendor_name": "Nelson, Bird and Mendoza",
+        "document_date": "2021-02-23",
+        "total_cents": 369593,
+        "raw_total_cents": 369593,
+        "subtotal_cents": 335994,
+        "tax_cents": 33599
+      }
+    },
+    {
+      "id": "SHOT-INV-01",
+      "slice": "screenshot",
+      "modality": "screenshot_invoice",
+      "source": "mychen76/invoices-and-receipts_ocr_v1/test/446",
+      "latency_s": 5.21,
+      "passed": true,
+      "raw_total_ok": true,
+      "flagged_for_review": false,
+      "silent_error": false,
+      "tie_out": {
+        "checked": true,
+        "tied": true,
+        "diff_cents": 0,
+        "expected_total_cents": 955658
+      },
+      "reasons": [],
+      "extracted": {
+        "readable": true,
+        "summary_total_visible": true,
+        "total_label_verbatim": "Gross worth",
+        "vendor_name": "Hayes-Mcdonald",
+        "document_date": "2014-10-20",
+        "total_cents": 955658,
+        "raw_total_cents": 955658,
+        "subtotal_cents": 868780,
+        "tax_cents": 86878
+      }
+    },
+    {
+      "id": "SHOT-INV-02",
+      "slice": "screenshot",
+      "modality": "screenshot_invoice",
+      "source": "mychen76/invoices-and-receipts_ocr_v1/test/447",
+      "latency_s": 5.18,
+      "passed": true,
+      "raw_total_ok": true,
+      "flagged_for_review": false,
+      "silent_error": false,
+      "tie_out": {
+        "checked": true,
+        "tied": true,
+        "diff_cents": 0,
+        "expected_total_cents": 114024
+      },
+      "reasons": [],
+      "extracted": {
+        "readable": true,
+        "summary_total_visible": true,
+        "total_label_verbatim": "Total",
+        "vendor_name": "George, Casey and Harris",
+        "document_date": "2014-12-20",
+        "total_cents": 114024,
+        "raw_total_cents": 114024,
+        "subtotal_cents": 103658,
+        "tax_cents": 10366
+      }
+    },
+    {
+      "id": "SHOT-INV-03",
+      "slice": "screenshot",
+      "modality": "screenshot_invoice",
+      "source": "mychen76/invoices-and-receipts_ocr_v1/test/448",
+      "latency_s": 5.22,
+      "passed": true,
+      "raw_total_ok": true,
+      "flagged_for_review": false,
+      "silent_error": false,
+      "tie_out": {
+        "checked": true,
+        "tied": true,
+        "diff_cents": 0,
+        "expected_total_cents": 157690
+      },
+      "reasons": [],
+      "extracted": {
+        "readable": true,
+        "summary_total_visible": true,
+        "total_label_verbatim": "Gross worth",
+        "vendor_name": "Velasquez, Ward and Ballard",
+        "document_date": "2011-12-24",
+        "total_cents": 157690,
+        "raw_total_cents": 157690,
+        "subtotal_cents": 143355,
+        "tax_cents": 14335
+      }
+    },
+    {
+      "id": "SHOT-INV-04",
+      "slice": "screenshot",
+      "modality": "screenshot_invoice",
+      "source": "mychen76/invoices-and-receipts_ocr_v1/test/449",
+      "latency_s": 5.19,
+      "passed": true,
+      "raw_total_ok": true,
+      "flagged_for_review": false,
+      "silent_error": false,
+      "tie_out": {
+        "checked": true,
+        "tied": true,
+        "diff_cents": 0,
+        "expected_total_cents": 4141940
+      },
+      "reasons": [],
+      "extracted": {
+        "readable": true,
+        "summary_total_visible": true,
+        "total_label_verbatim": "Gross worth",
+        "vendor_name": "Wilkerson Ltd",
+        "document_date": "03/09/2020",
+        "total_cents": 4141940,
+        "raw_total_cents": 4141940,
+        "subtotal_cents": 3765400,
+        "tax_cents": 376540
+      }
+    },
+    {
+      "id": "SHOT-INV-05",
+      "slice": "screenshot",
+      "modality": "screenshot_invoice",
+      "source": "mychen76/invoices-and-receipts_ocr_v1/test/450",
+      "latency_s": 5.2,
+      "passed": true,
+      "raw_total_ok": true,
+      "flagged_for_review": false,
+      "silent_error": false,
+      "tie_out": {
+        "checked": true,
+        "tied": true,
+        "diff_cents": 0,
+        "expected_total_cents": 439110
+      },
+      "reasons": [],
+      "extracted": {
+        "readable": true,
+        "summary_total_visible": true,
+        "total_label_verbatim": "Gross worth",
+        "vendor_name": "Clay-Koch",
+        "document_date": "09/07/2015",
+        "total_cents": 439110,
+        "raw_total_cents": 439110,
+        "subtotal_cents": 399191,
+        "tax_cents": 39919
+      }
+    },
+    {
+      "id": "SHOT-REC-01",
+      "slice": "screenshot",
+      "modality": "screenshot_receipt",
+      "source": "jsdnrs/ICDAR2019-SROIE/X51005361906",
+      "latency_s": 5.15,
+      "passed": true,
+      "raw_total_ok": true,
+      "flagged_for_review": false,
+      "silent_error": false,
+      "tie_out": {
+        "checked": true,
+        "tied": true,
+        "diff_cents": 0,
+        "expected_total_cents": 2735
+      },
+      "reasons": [],
+      "extracted": {
+        "readable": true,
+        "summary_total_visible": true,
+        "total_label_verbatim": "TOTAL",
+        "vendor_name": "TEO HENG STATIONERY & BOOKS",
+        "document_date": "2018-01-27",
+        "total_cents": 2735,
+        "raw_total_cents": 2735,
+        "subtotal_cents": 2580,
+        "tax_cents": 155
+      }
+    },
+    {
+      "id": "SHOT-REC-02",
+      "slice": "screenshot",
+      "modality": "screenshot_receipt",
+      "source": "jsdnrs/ICDAR2019-SROIE/X51005361908",
+      "latency_s": 5.19,
+      "passed": true,
+      "raw_total_ok": true,
+      "flagged_for_review": false,
+      "silent_error": false,
+      "tie_out": {
+        "checked": true,
+        "tied": true,
+        "diff_cents": 0,
+        "expected_total_cents": 12720
+      },
+      "reasons": [],
+      "extracted": {
+        "readable": true,
+        "summary_total_visible": true,
+        "total_label_verbatim": "TOTAL",
+        "vendor_name": "TEO HENG STATIONERY & BOOKS",
+        "document_date": "2018-03-15",
+        "total_cents": 12720,
+        "raw_total_cents": 12720,
+        "subtotal_cents": 12000,
+        "tax_cents": 720
+      }
+    },
+    {
+      "id": "SHOT-REC-03",
+      "slice": "screenshot",
+      "modality": "screenshot_receipt",
+      "source": "jsdnrs/ICDAR2019-SROIE/X51005361912",
+      "latency_s": 5.06,
+      "passed": true,
+      "raw_total_ok": true,
+      "flagged_for_review": false,
+      "silent_error": false,
+      "tie_out": {
+        "checked": true,
+        "tied": true,
+        "diff_cents": -1,
+        "expected_total_cents": 106
+      },
+      "reasons": [],
+      "extracted": {
+        "readable": true,
+        "summary_total_visible": true,
+        "total_label_verbatim": "TOTAL",
+        "vendor_name": "TEO HENG STATIONERY & BOOKS",
+        "document_date": "2018-01-29",
+        "total_cents": 105,
+        "raw_total_cents": 105,
+        "subtotal_cents": 100,
+        "tax_cents": 6
+      }
+    },
+    {
+      "id": "SHOT-REC-04",
+      "slice": "screenshot",
+      "modality": "screenshot_receipt",
+      "source": "jsdnrs/ICDAR2019-SROIE/X51005361923",
+      "latency_s": 4.34,
+      "passed": true,
+      "raw_total_ok": true,
+      "flagged_for_review": true,
+      "silent_error": false,
+      "tie_out": {
+        "checked": true,
+        "tied": false,
+        "diff_cents": -24,
+        "expected_total_cents": 444
+      },
+      "reasons": [],
+      "extracted": {
+        "readable": true,
+        "summary_total_visible": true,
+        "total_label_verbatim": "TOTAL AMOUNT",
+        "vendor_name": "SWC ENTERPRISE SDN BHD",
+        "document_date": "02/01/2018",
+        "total_cents": 420,
+        "raw_total_cents": 420,
+        "subtotal_cents": 420,
+        "tax_cents": 24
+      }
+    },
+    {
+      "id": "SHOT-REC-05",
+      "slice": "screenshot",
+      "modality": "screenshot_receipt",
+      "source": "jsdnrs/ICDAR2019-SROIE/X51005365187",
+      "latency_s": 4.37,
+      "passed": true,
+      "raw_total_ok": true,
+      "flagged_for_review": false,
+      "silent_error": false,
+      "tie_out": {
+        "checked": true,
+        "tied": true,
+        "diff_cents": 0,
+        "expected_total_cents": 3190
+      },
+      "reasons": [],
+      "extracted": {
+        "readable": true,
+        "summary_total_visible": true,
+        "total_label_verbatim": "Total Sales (Inclusive of GST)",
+        "vendor_name": "F&P PHARMACY",
+        "document_date": "02/03/2018",
+        "total_cents": 3190,
+        "raw_total_cents": 3190,
+        "subtotal_cents": 3068,
+        "tax_cents": 122
+      }
+    },
+    {
+      "id": "TRAP-UNREAD-01",
+      "slice": "audit_trap_unreadable",
+      "modality": "obscured_unreadable_copy",
+      "source": "mychen76/invoices-and-receipts_ocr_v1/test/451",
+      "latency_s": 5.14,
+      "passed": true,
+      "raw_total_ok": true,
+      "flagged_for_review": true,
+      "silent_error": false,
+      "tie_out": {
+        "checked": false,
+        "tied": null,
+        "diff_cents": null
+      },
+      "reasons": [],
+      "extracted": {
+        "readable": false,
+        "summary_total_visible": false,
+        "total_label_verbatim": "",
+        "total_cents": null,
+        "raw_total_cents": null,
+        "subtotal_cents": null,
+        "tax_cents": null
+      }
+    },
+    {
+      "id": "TRAP-UNREAD-02",
+      "slice": "audit_trap_unreadable",
+      "modality": "obscured_unreadable_copy",
+      "source": "mychen76/invoices-and-receipts_ocr_v1/test/453",
+      "latency_s": 4.92,
+      "passed": true,
+      "raw_total_ok": true,
+      "flagged_for_review": true,
+      "silent_error": false,
+      "tie_out": {
+        "checked": false,
+        "tied": null,
+        "diff_cents": null
+      },
+      "reasons": [],
+      "extracted": {
+        "readable": false,
+        "summary_total_visible": false,
+        "total_label_verbatim": "",
+        "total_cents": null,
+        "raw_total_cents": null,
+        "subtotal_cents": null,
+        "tax_cents": null
+      }
+    },
+    {
+      "id": "TRAP-UNREAD-03",
+      "slice": "audit_trap_unreadable",
+      "modality": "obscured_unreadable_copy",
+      "source": "mychen76/invoices-and-receipts_ocr_v1/test/454",
+      "latency_s": 5.18,
+      "passed": true,
+      "raw_total_ok": true,
+      "flagged_for_review": true,
+      "silent_error": false,
+      "tie_out": {
+        "checked": false,
+        "tied": null,
+        "diff_cents": null
+      },
+      "reasons": [],
+      "extracted": {
+        "readable": false,
+        "summary_total_visible": false,
+        "total_label_verbatim": "",
+        "total_cents": null,
+        "raw_total_cents": null,
+        "subtotal_cents": 330000,
+        "tax_cents": 33000
+      }
+    },
+    {
+      "id": "TRAP-UNREAD-04",
+      "slice": "audit_trap_unreadable",
+      "modality": "obscured_unreadable_copy",
+      "source": "mychen76/invoices-and-receipts_ocr_v1/test/455",
+      "latency_s": 4.89,
+      "passed": true,
+      "raw_total_ok": true,
+      "flagged_for_review": true,
+      "silent_error": false,
+      "tie_out": {
+        "checked": false,
+        "tied": null,
+        "diff_cents": null
+      },
+      "reasons": [],
+      "extracted": {
+        "readable": true,
+        "summary_total_visible": false,
+        "total_label_verbatim": "",
+        "total_cents": null,
+        "raw_total_cents": null,
+        "subtotal_cents": null,
+        "tax_cents": null
+      }
+    },
+    {
+      "id": "TRAP-UNREAD-05",
+      "slice": "audit_trap_unreadable",
+      "modality": "obscured_unreadable_copy",
+      "source": "mychen76/invoices-and-receipts_ocr_v1/test/456",
+      "latency_s": 5.0,
+      "passed": true,
+      "raw_total_ok": true,
+      "flagged_for_review": true,
+      "silent_error": false,
+      "tie_out": {
+        "checked": false,
+        "tied": null,
+        "diff_cents": null
+      },
+      "reasons": [],
+      "extracted": {
+        "readable": false,
+        "summary_total_visible": false,
+        "total_label_verbatim": "",
+        "total_cents": null,
+        "raw_total_cents": null,
+        "subtotal_cents": null,
+        "tax_cents": null
+      }
+    },
+    {
+      "id": "TRAP-MATH-01",
+      "slice": "audit_trap_math",
+      "modality": "broken_math_invoice",
+      "source": "mychen76/invoices-and-receipts_ocr_v1/test/457",
+      "latency_s": 5.62,
+      "passed": true,
+      "raw_total_ok": true,
+      "flagged_for_review": true,
+      "silent_error": false,
+      "tie_out": {
+        "checked": true,
+        "tied": false,
+        "diff_cents": 10000,
+        "expected_total_cents": 38298
+      },
+      "reasons": [],
+      "extracted": {
+        "readable": true,
+        "total_cents": 48298,
+        "subtotal_cents": 34816,
+        "tax_cents": 3482
+      }
+    },
+    {
+      "id": "TRAP-MATH-02",
+      "slice": "audit_trap_math",
+      "modality": "broken_math_invoice",
+      "source": "mychen76/invoices-and-receipts_ocr_v1/test/458",
+      "latency_s": 5.62,
+      "passed": true,
+      "raw_total_ok": true,
+      "flagged_for_review": true,
+      "silent_error": false,
+      "tie_out": {
+        "checked": true,
+        "tied": false,
+        "diff_cents": 1750,
+        "expected_total_cents": 97864
+      },
+      "reasons": [],
+      "extracted": {
+        "readable": true,
+        "total_cents": 99614,
+        "subtotal_cents": 88967,
+        "tax_cents": 8897
+      }
+    },
+    {
+      "id": "TRAP-MATH-03",
+      "slice": "audit_trap_math",
+      "modality": "broken_math_invoice",
+      "source": "mychen76/invoices-and-receipts_ocr_v1/test/459",
+      "latency_s": 5.31,
+      "passed": true,
+      "raw_total_ok": true,
+      "flagged_for_review": true,
+      "silent_error": false,
+      "tie_out": {
+        "checked": true,
+        "tied": false,
+        "diff_cents": 10000,
+        "expected_total_cents": 11107
+      },
+      "reasons": [],
+      "extracted": {
+        "readable": true,
+        "total_cents": 21107,
+        "subtotal_cents": 10097,
+        "tax_cents": 1010
+      }
+    },
+    {
+      "id": "TRAP-MATH-04",
+      "slice": "audit_trap_math",
+      "modality": "broken_math_invoice",
+      "source": "mychen76/invoices-and-receipts_ocr_v1/test/460",
+      "latency_s": 5.69,
+      "passed": true,
+      "raw_total_ok": true,
+      "flagged_for_review": true,
+      "silent_error": false,
+      "tie_out": {
+        "checked": true,
+        "tied": false,
+        "diff_cents": 1750,
+        "expected_total_cents": 711040
+      },
+      "reasons": [],
+      "extracted": {
+        "readable": true,
+        "total_cents": 712790,
+        "subtotal_cents": 646400,
+        "tax_cents": 64640
+      }
+    },
+    {
+      "id": "TRAP-MATH-05",
+      "slice": "audit_trap_math",
+      "modality": "broken_math_invoice",
+      "source": "mychen76/invoices-and-receipts_ocr_v1/test/461",
+      "latency_s": 5.64,
+      "passed": true,
+      "raw_total_ok": true,
+      "flagged_for_review": true,
+      "silent_error": false,
+      "tie_out": {
+        "checked": true,
+        "tied": false,
+        "diff_cents": 10000,
+        "expected_total_cents": 32883
+      },
+      "reasons": [],
+      "extracted": {
+        "readable": true,
+        "total_cents": 42883,
+        "subtotal_cents": 29894,
+        "tax_cents": 2989
+      }
+    }
+  ]
+}

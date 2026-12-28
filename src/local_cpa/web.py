@@ -1922,6 +1922,13 @@ def create_server(
                     bank_hint = _qs_first(qs, "bank_hint", "auto") or "auto"
                     allow_mismatch_raw = (_qs_first(qs, "allow_identity_mismatch", "") or "").strip().lower()
                     allow_identity_mismatch = allow_mismatch_raw in ("1", "true", "yes")
+                    vision_fb_raw = (_qs_first(qs, "vision_fallback", "") or "").strip().lower()
+                    vision_fallback = vision_fb_raw in ("1", "true", "yes")
+                    vision_url = _qs_first(qs, "vision_url")
+                    vision_model = _qs_first(qs, "vision_model")
+                    vision_backend = _qs_first(qs, "vision_backend", "auto") or "auto"
+                    lan_raw = (_qs_first(qs, "allow_private_lan", "") or "").strip().lower()
+                    allow_private_lan = lan_raw in ("1", "true", "yes")
                     pdf_bytes = self.rfile.read(clen)
                     if not pdf_bytes[:5] == PDF_MAGIC:
                         raise _UnsupportedMediaTypeError(
@@ -1938,6 +1945,11 @@ def create_server(
                         period_end=period_end,
                         bank_hint=bank_hint,
                         allow_identity_mismatch=allow_identity_mismatch,
+                        vision_fallback=vision_fallback,
+                        vision_base_url=vision_url,
+                        vision_model=vision_model,
+                        vision_backend=vision_backend,
+                        allow_private_lan=allow_private_lan,
                         data_dir=ddir,
                     )
                     self._send_json(res)
@@ -2561,6 +2573,8 @@ def create_server(
                     rid = _parse_int_strict(body.get("receipt_id"), "receipt_id")
                     model = str(body.get("model") or "").strip() or None
                     base_url = str(body.get("base_url") or DEFAULT_OLLAMA_URL).strip()
+                    backend = str(body.get("backend") or "auto").strip().lower()
+                    allow_private_lan = bool(body.get("allow_private_lan", False))
                     win = _parse_int_strict(body.get("window_days", 7), "window_days")
                     self._send_json(
                         ocr_receipt(
@@ -2568,6 +2582,8 @@ def create_server(
                             rid,
                             model=model,
                             base_url=base_url,
+                            backend=backend,
+                            allow_private_lan=allow_private_lan,
                             window_days=win,
                             data_dir=ddir,
                         )

@@ -300,6 +300,24 @@ def main(argv: Optional[List[str]] = None) -> None:
         action="store_true",
         help="Override PDF header account last-4 / entity name mismatch guardrail",
     )
+    sp.add_argument(
+        "--vision-fallback",
+        action="store_true",
+        help="Fall back to local Vision OCR (llama-server --mmproj or Ollama) when PDF has no digital text layer",
+    )
+    sp.add_argument("--vision-url", default=DEFAULT_OLLAMA_URL, help="Local Vision LLM URL (Ollama or llama-server /v1)")
+    sp.add_argument("--vision-model", default=None, help="Optional Vision model name (auto-discovers if omitted)")
+    sp.add_argument(
+        "--vision-backend",
+        default="auto",
+        choices=["auto", "ollama", "openai"],
+        help="Local Vision backend protocol (default: auto)",
+    )
+    sp.add_argument(
+        "--allow-private-lan",
+        action="store_true",
+        help="Allow connecting to a private LAN vision server (e.g. office GPU workstation)",
+    )
 
     sp = _add_smb_parser("review-queue", help="Show payee-grouped review queue")
     sp.add_argument("slug_pos", nargs="?", default=None, metavar="slug", help="Client workspace slug (optional if --slug is provided)")
@@ -532,8 +550,19 @@ def main(argv: Optional[List[str]] = None) -> None:
     )
     sp.add_argument("--slug", required=True)
     sp.add_argument("--receipt-id", type=int, required=True, help="Uploaded receipt attachment ID")
-    sp.add_argument("--model", default=None, help="Optional Ollama vision model name (auto-discovers if omitted)")
-    sp.add_argument("--url", default=DEFAULT_OLLAMA_URL, help="Loopback Ollama base URL (default: http://127.0.0.1:11434)")
+    sp.add_argument("--model", default=None, help="Optional local vision model name (auto-discovers if omitted)")
+    sp.add_argument("--url", default=DEFAULT_OLLAMA_URL, help="Loopback Ollama or llama-server /v1 URL (default: http://127.0.0.1:11434)")
+    sp.add_argument(
+        "--backend",
+        default="auto",
+        choices=["auto", "ollama", "openai"],
+        help="Local Vision backend protocol: auto, ollama (/api/chat), or openai (/v1/chat/completions)",
+    )
+    sp.add_argument(
+        "--allow-private-lan",
+        action="store_true",
+        help="Allow connecting to a private LAN vision server (e.g. office GPU workstation)",
+    )
     sp.add_argument("--window-days", type=int, default=7, help="Date window for immediate exact-cent matching (default: 7)")
 
     _add_smb_parser("list-workspaces", help="Alias for list-clients: list all client workspaces")
@@ -1147,6 +1176,11 @@ def main(argv: Optional[List[str]] = None) -> None:
                 period_end=args.end_date,
                 bank_hint=args.bank,
                 allow_identity_mismatch=bool(args.allow_identity_mismatch),
+                vision_fallback=bool(args.vision_fallback),
+                vision_base_url=args.vision_url,
+                vision_model=args.vision_model,
+                vision_backend=args.vision_backend,
+                allow_private_lan=bool(args.allow_private_lan),
                 data_dir=ddir,
             )
         elif sc == "review-queue":
@@ -1415,6 +1449,8 @@ def main(argv: Optional[List[str]] = None) -> None:
                 args.receipt_id,
                 model=args.model,
                 base_url=args.url,
+                backend=args.backend,
+                allow_private_lan=bool(args.allow_private_lan),
                 window_days=args.window_days,
                 data_dir=ddir,
             )
