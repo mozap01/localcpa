@@ -496,8 +496,10 @@ class TestPopularDevicesGuidance(unittest.TestCase):
             "ThinkPad",
             "RTX",
             "qwen3:4b",
-            "LocalCPA-Qwen3-8B-v0.1-GGUF:UD-Q4_K_XL",
-            "LocalCPA-Qwen3-14B-v0.1-GGUF:UD-Q4_K_XL",
+            "LocalCPA-Qwen3.5-4B-v0.1-GGUF",
+            "LocalCPA-Qwen3.5-9B-v0.3.5-GGUF",
+            "LocalCPA-Qwen3.6-18B-A3B-v0.2-GGUF",
+            "LocalCPA-Muse-Glimmer-1.5-30B-v0.2-GGUF",
             "Allow Office LAN Server",
         )
         for label, text in targets.items():

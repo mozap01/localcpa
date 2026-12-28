@@ -4471,6 +4471,8 @@
           headlineEl.textContent = "Suggested Bundle: Flagship 30B Accounting AI + Offline Voice Notes";
         } else if (rec.tier_id === "tier2_office_box_14b") {
           headlineEl.textContent = "Suggested Bundle: Pro 18B Accounting AI + Offline Voice Notes";
+        } else if (rec.tier_id === "tier0_5_compact_4b") {
+          headlineEl.textContent = "Suggested Bundle: Compact 4B Accounting AI + Offline Voice Notes";
         } else if (!isLightMachine) {
           headlineEl.textContent = "Suggested Bundle: Standard Accounting AI + Offline Voice Notes";
         } else {
@@ -4487,7 +4489,7 @@
       }
 
       sumEl.textContent = isLightMachine
-        ? "We scanned your PC: built-in Exact Math ($0.00 tie-outs & tax exports) + lightweight Offline Voice Notes will run fast and lag-free here. Check the first box below only if you also want the full 5.3 GB accounting model."
+        ? "We scanned your PC: built-in Exact Math ($0.00 tie-outs & tax exports) + lightweight Offline Voice Notes will run fast and lag-free here. Check the first box below only if you also want the compact 2.6 GB accounting model."
         : (st.reason_plain_english || "Your computer is a great match for full private offline AI + voice notes.") + " Includes the built-in offline engine automatically.";
 
       _refreshSuggestedBundleCta();

@@ -68,6 +68,15 @@ class TestLocalLLMRuntime(unittest.TestCase):
         self.assertEqual(recommend_tier(win_rtx).tier.tier_id, "tier1_laptop_8b")
         self.assertEqual(recommend_tier(win_rtx).gpu_backend, "cuda")
 
+        win_rtx_4g = HardwareProfile("windows", "amd64", 12.0, 120.0, False, "RTX 3050 Laptop", 4.5)
+        rec_4g = recommend_tier(win_rtx_4g)
+        self.assertEqual(rec_4g.tier.tier_id, "tier0_5_compact_4b")
+        self.assertEqual(rec_4g.n_gpu_layers, 999)
+        with mock.patch("local_cpa.local_llm_runtime._windows_has_vulkan_runtime", return_value=True):
+            eng_4g = select_engine_artifact(win_rtx_4g)
+            self.assertIsNotNone(eng_4g)
+            self.assertEqual(eng_4g.engine_id, "windows_x64_vulkan")
+
     def test_download_consent_resume_sha256_and_allowlist(self) -> None:
         payload = b"LOCALCPA_OFFLINE_MODEL_TEST_" * 128
         digest = hashlib.sha256(payload).hexdigest()
@@ -147,13 +156,16 @@ class TestLocalLLMRuntime(unittest.TestCase):
                 srv.server_close()
 
     def test_loopback_command_flags(self) -> None:
-        tier0, tier1, tier2, tier3 = MODEL_TIERS
+        tier0, tier0_5, tier1, tier2, tier3 = MODEL_TIERS
         self.assertIsNone(tier0.reasoning_format)
         self.assertIsNone(tier0.reasoning_budget)
+        self.assertEqual(tier0_5.filename, "LocalCPA-Qwen3.5-4B-v0.1-UD-Tacita-SeqGPTQ-d10.gguf")
+        self.assertEqual(tier0_5.reasoning_format, DEFAULT_REASONING_FORMAT)
+        self.assertEqual(tier0_5.reasoning_budget, DEFAULT_REASONING_BUDGET)
         self.assertEqual(tier1.filename, "LocalCPA-Qwen3.5-9B-v0.3.5-UD-Tacita-SeqGPTQ-d10.gguf")
         self.assertEqual(tier1.reasoning_format, "deepseek-legacy")
         self.assertEqual(tier1.reasoning_budget, 512)
-        self.assertEqual(tier2.filename, "LocalCPA-Qwen3.5-18B-A3B-v0.2-E128-UD-Tacita-Imatrix-Q4_K_XL.gguf")
+        self.assertEqual(tier2.filename, "LocalCPA-Qwen3.6-18B-A3B-v0.2-E128-UD-Tacita-v3-Q4_K_XL.gguf")
         self.assertEqual(tier2.reasoning_format, DEFAULT_REASONING_FORMAT)
         self.assertEqual(tier2.reasoning_budget, DEFAULT_REASONING_BUDGET)
         self.assertEqual(tier3.filename, "LocalCPA-Muse-Glimmer-1.5-30B-v0.2-UD-Q4_K_XL.gguf")

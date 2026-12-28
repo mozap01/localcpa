@@ -182,12 +182,13 @@ class RuntimeRecommendation:
 
 
 # Curated Apache-2.0 tiers with LIVE verified Hugging Face LFS SHA-256 digests.
-# `tier1_laptop_8b` (`LocalCPA-Qwen3.5-9B-v0.3.5-UD-Tacita-SeqGPTQ-d10.gguf`, 30/30 Red-Team-30 core,
-# 100/100 calc_ab_100, 203/214 core+acceptable, 8/8 AgenticClose-8), `tier2_office_box_14b`
-# (`LocalCPA-Qwen3.5-18B-A3B-v0.2-E128-UD-Tacita-Imatrix-Q4_K_XL.gguf`, 128-expert carved hybrid MoE,
-# 250/266 total core, 203/214 core, 18/20 MultiNiche-20, 8/8 AgenticClose-8 in 59.3s), and
-# `tier3_workstation_35b` (`LocalCPA-Muse-Glimmer-1.5-30B-v0.2-UD-Q4_K_XL.gguf`, 257/266 strict /
-# 259/266 core, 24/24 TaxBench-24, 29/30 Red-Team-30 strict, 70/70 MessyAuditDocs-70) all run natively
+# `tier0_5_compact_4b` (`LocalCPA-Qwen3.5-4B-v0.1-UD-Tacita-SeqGPTQ-d10.gguf`, 2.64 GiB, 295/336 core,
+# 98/100 calc_ab_100, 8/8 AgenticClose-8), `tier1_laptop_8b` (`LocalCPA-Qwen3.5-9B-v0.3.5-UD-Tacita-SeqGPTQ-d10.gguf`,
+# 318/336 core, 30/30 Red-Team-30 core, 100/100 calc_ab_100, 70/70 MessyAuditDocs-70), `tier2_office_box_14b`
+# (`LocalCPA-Qwen3.6-18B-A3B-v0.2-E128-UD-Tacita-v3-Q4_K_XL.gguf`, 128-expert carved hybrid MoE,
+# 321/336 core, 100/100 calc_ab_100, 12/12 VisionOCR-Hard-12, 70/70 MessyAuditDocs-70), and
+# `tier3_workstation_35b` (`LocalCPA-Muse-Glimmer-1.5-30B-v0.2-UD-Q4_K_XL.gguf`, 324/336 strict /
+# 326/336 core, 24/24 TaxBench-24, 29/30 Red-Team-30 strict, 8/8 AgenticClose-8) all run natively
 # on pinned `ggml-org/llama.cpp` `b13735`.
 MODEL_TIERS: Tuple[ModelTierSpec, ...] = (
     ModelTierSpec(
@@ -206,9 +207,25 @@ MODEL_TIERS: Tuple[ModelTierSpec, ...] = (
         reasoning_budget=None,
     ),
     ModelTierSpec(
+        tier_id="tier0_5_compact_4b",
+        display_name="LocalCPA Assistant (Compact 4B)",
+        plain_english_label="Best for 8–12 GB Office Laptops or 4–6 GB GPU PCs · 2.6 GB compact model (295/336 core, 98/100 calc)",
+        repo_id="mzeidan/LocalCPA-Qwen3.5-4B-v0.1-GGUF",
+        filename="LocalCPA-Qwen3.5-4B-v0.1-UD-Tacita-SeqGPTQ-d10.gguf",
+        size_bytes=2836617824,
+        min_ram_gb=8,
+        min_vram_gb=4,
+        ctx_size=16384,
+        parallel_slots=2,
+        expected_sha256="8056daaabe35195a93248e97e20b5de7bbc5a3e9f2a36340bd550be1a81d8b81",
+        short_alias="localcpa-compact",
+        reasoning_format=DEFAULT_REASONING_FORMAT,
+        reasoning_budget=DEFAULT_REASONING_BUDGET,
+    ),
+    ModelTierSpec(
         tier_id="tier1_laptop_8b",
         display_name="LocalCPA Assistant (Standard)",
-        plain_english_label="Best for 16 GB Mac or 8 GB+ GPU / 16 GB+ Windows PC · Fast & 100% offline",
+        plain_english_label="Best for 16 GB Mac or 8 GB+ GPU / 16 GB+ Windows PC · Fast & 100% offline (318/336 core, 70/70 MessyDocs)",
         repo_id="mzeidan/LocalCPA-Qwen3.5-9B-v0.3.5-GGUF",
         filename="LocalCPA-Qwen3.5-9B-v0.3.5-UD-Tacita-SeqGPTQ-d10.gguf",
         size_bytes=5669083072,
@@ -224,15 +241,15 @@ MODEL_TIERS: Tuple[ModelTierSpec, ...] = (
     ModelTierSpec(
         tier_id="tier2_office_box_14b",
         display_name="LocalCPA Assistant (Pro 18B MoE)",
-        plain_english_label="Best for 24–36 GB Mac Mini/Pro or 16 GB RTX PC · 18B-A3B E=128 MoE close & tax review",
-        repo_id="mzeidan/LocalCPA-Qwen3.5-18B-A3B-v0.2-GGUF",
-        filename="LocalCPA-Qwen3.5-18B-A3B-v0.2-E128-UD-Tacita-Imatrix-Q4_K_XL.gguf",
-        size_bytes=11510798528,
+        plain_english_label="Best for 24–36 GB Mac Mini/Pro or 16 GB RTX PC · Qwen3.6 18B-A3B MoE (321/336 core, 70/70 MessyDocs)",
+        repo_id="mzeidan/LocalCPA-Qwen3.6-18B-A3B-v0.2-GGUF",
+        filename="LocalCPA-Qwen3.6-18B-A3B-v0.2-E128-UD-Tacita-v3-Q4_K_XL.gguf",
+        size_bytes=11512969568,
         min_ram_gb=24,
         min_vram_gb=14,
         ctx_size=16384,
         parallel_slots=2,
-        expected_sha256="df8866bbe155a4a4dbcfeb5f92d372a0bbf57548daa94c1e42581f6620f393c4",
+        expected_sha256="f464c993614757482bf5c17c49c780b776cb481b79845f63f7d1c0f0b32b2c2b",
         short_alias="localcpa-pro",
         reasoning_format=DEFAULT_REASONING_FORMAT,
         reasoning_budget=DEFAULT_REASONING_BUDGET,
@@ -240,7 +257,7 @@ MODEL_TIERS: Tuple[ModelTierSpec, ...] = (
     ModelTierSpec(
         tier_id="tier3_workstation_35b",
         display_name="LocalCPA Assistant (Flagship 30B Muse-Glimmer)",
-        plain_english_label="Best for 48–128 GB Mac Studio or 24–32 GB RTX Workstation · 30B flagship (257/266 strict, 24/24 TaxBench)",
+        plain_english_label="Best for 48–128 GB Mac Studio or 24–32 GB RTX Workstation · 30B flagship (324/336 strict · 326/336 core, 24/24 TaxBench)",
         repo_id="mzeidan/LocalCPA-Muse-Glimmer-1.5-30B-v0.2-GGUF",
         filename="LocalCPA-Muse-Glimmer-1.5-30B-v0.2-UD-Q4_K_XL.gguf",
         size_bytes=17699185216,
@@ -310,7 +327,7 @@ def select_engine_artifact(hw: HardwareProfile) -> Optional[EngineArtifactSpec]:
         if arch in ("arm64", "aarch64"):
             return PINNED_LLAMA_ENGINES["windows_arm64_cpu"]
         if arch in ("amd64", "x86_64"):
-            if hw.nvidia_gpu_name and hw.nvidia_vram_gb >= 6.0 and _windows_has_vulkan_runtime():
+            if hw.nvidia_gpu_name and hw.nvidia_vram_gb >= 4.0 and _windows_has_vulkan_runtime():
                 return PINNED_LLAMA_ENGINES["windows_x64_vulkan"]
             return PINNED_LLAMA_ENGINES["windows_x64_cpu"]
     if os_n == "linux":
@@ -414,7 +431,7 @@ def detect_hardware(models_dir: Optional[Path] = None) -> HardwareProfile:
 
 def recommend_tier(hw: HardwareProfile, *, disk_headroom_gb: float = 4.0) -> RuntimeRecommendation:
     """Map hardware specs to one simple recommendation with zero technical jargon."""
-    tier0, tier1, tier2, tier3 = MODEL_TIERS
+    tier0, tier0_5, tier1, tier2, tier3 = MODEL_TIERS
     if hw.is_apple_silicon:
         backend = "metal"
     elif hw.nvidia_gpu_name and hw.nvidia_vram_gb >= 6.0:
@@ -468,6 +485,23 @@ def recommend_tier(hw: HardwareProfile, *, disk_headroom_gb: float = 4.0) -> Run
             reason_plain_english=(
                 f"Your computer ({hw.total_ram_gb:.0f} GB memory) is a great fit for the "
                 f"standard offline accounting assistant (~{tier1.approx_size_gb:.1f} GB one-time download)."
+            ),
+        )
+
+    can_tier0_5 = (
+        hw.nvidia_gpu_name
+        and hw.nvidia_vram_gb >= 4.0
+        and hw.total_ram_gb >= 8.0
+    )
+    if can_tier0_5 and hw.free_disk_gb >= tier0_5.approx_size_gb + disk_headroom_gb:
+        return RuntimeRecommendation(
+            hardware=hw,
+            tier=tier0_5,
+            gpu_backend="cuda" if hw.nvidia_vram_gb >= 6.0 else "vulkan_or_cpu",
+            n_gpu_layers=999,
+            reason_plain_english=(
+                f"Your computer ({hw.total_ram_gb:.0f} GB memory) fits the "
+                f"Compact 4B offline accounting assistant (~{tier0_5.approx_size_gb:.1f} GB one-time download)."
             ),
         )
 
@@ -1234,7 +1268,8 @@ class LocalAIRuntimeManager:
                 f"Downloading {chosen.display_name} (~{max(0.02, dl_gb):.1f} GB) requires checking the one-time download box first."
             )
 
-        n_gpu_layers = 999 if (hw.is_apple_silicon or (hw.nvidia_gpu_name and hw.nvidia_vram_gb >= 6.0)) else 0
+        min_gpu_gb = max(4.0, float(chosen.min_vram_gb or 6.0))
+        n_gpu_layers = 999 if (hw.is_apple_silicon or (hw.nvidia_gpu_name and hw.nvidia_vram_gb >= min_gpu_gb)) else 0
         total_dl_bytes = (eng_spec.size_bytes if (needs_engine and eng_spec) else 0) + (chosen.size_bytes if needs_model_download else 0)
 
         with self._lock:

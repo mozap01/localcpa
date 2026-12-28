@@ -1306,19 +1306,24 @@
               </thead>
               <tbody>
                 <tr>
-                  <td><strong>Standard Windows Office Laptop</strong> (ThinkPad, Dell Latitude, HP — no NVIDIA card) or <strong>8 GB Mac</strong></td>
-                  <td><code>qwen3:4b</code> (2.5 GB, light CPU) — or skip AI</td>
-                  <td><button type="button" class="btn btn-sec" data-copy-ollama="ollama run qwen3:4b">Copy 4B Command</button></td>
+                  <td><strong>Standard Windows Office Laptop</strong> (ThinkPad, Dell Latitude, HP — no NVIDIA card) or <strong>8–12 GB Mac</strong></td>
+                  <td><code>LocalCPA-Qwen3.5-4B</code> (2.6 GB · 295/336 core) or <code>qwen3:4b</code></td>
+                  <td><button type="button" class="btn btn-sec" data-copy-ollama="ollama run hf.co/mzeidan/LocalCPA-Qwen3.5-4B-v0.1-GGUF">Copy 4B Command</button></td>
                 </tr>
                 <tr>
                   <td><strong>16 GB Apple Mac</strong> (M4 Mac Mini, MacBook Air/Pro) or <strong>8 GB NVIDIA RTX PC</strong> (3060 Ti / 4060 / 5060)</td>
-                  <td><code>LocalCPA-Qwen3-8B</code> (4.9 GB)</td>
-                  <td><button type="button" class="btn btn-sec" data-copy-ollama="ollama run hf.co/mzeidan/LocalCPA-Qwen3-8B-v0.1-GGUF:UD-Q4_K_XL">Copy 8B Command</button></td>
+                  <td><code>LocalCPA-Qwen3.5-9B</code> (5.3 GB · 318/336 core, 70/70 MessyDocs)</td>
+                  <td><button type="button" class="btn btn-sec" data-copy-ollama="ollama run hf.co/mzeidan/LocalCPA-Qwen3.5-9B-v0.3.5-GGUF">Copy 9B Command</button></td>
                 </tr>
                 <tr>
-                  <td><strong>24–32 GB+ Apple Mac</strong> (Mac Mini, MacBook Pro, Mac Studio) or <strong>12–24 GB+ NVIDIA RTX PC</strong> (4070 / 4090 / 5070)</td>
-                  <td><code>LocalCPA-Qwen3-14B</code> (8.6 GB)</td>
-                  <td><button type="button" class="btn btn-sec" data-copy-ollama="ollama run hf.co/mzeidan/LocalCPA-Qwen3-14B-v0.1-GGUF:UD-Q4_K_XL">Copy 14B Command</button></td>
+                  <td><strong>24–36 GB Apple Mac</strong> (Mac Mini, MacBook Pro) or <strong>16 GB NVIDIA RTX PC</strong> (4060 Ti 16GB / 4070 Ti / 5070 Ti)</td>
+                  <td><code>LocalCPA-Qwen3.6-18B-A3B</code> (10.7 GB MoE · 321/336 core)</td>
+                  <td><button type="button" class="btn btn-sec" data-copy-ollama="ollama run hf.co/mzeidan/LocalCPA-Qwen3.6-18B-A3B-v0.2-GGUF">Copy 18B Command</button></td>
+                </tr>
+                <tr>
+                  <td><strong>48 GB+ Mac Studio / MacBook Pro</strong> or <strong>24–32 GB NVIDIA RTX Workstation</strong> (3090 / 4090 / 5090)</td>
+                  <td><code>LocalCPA-Muse-Glimmer-1.5-30B</code> (16.5 GB · 326/336 core, 24/24 TaxBench)</td>
+                  <td><button type="button" class="btn btn-sec" data-copy-ollama="ollama run hf.co/mzeidan/LocalCPA-Muse-Glimmer-1.5-30B-v0.2-GGUF:UD-Q4_K_XL">Copy 30B Command</button></td>
                 </tr>
               </tbody>
             </table>
