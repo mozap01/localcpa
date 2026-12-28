@@ -1,0 +1,11 @@
+{
+  "localcpa-startup-snapshot": {
+    "SessionStart": [
+      {
+        "type": "command",
+        "command": "python3 ./scripts/session_start_snapshot.py",
+        "timeout": 5
+      }
+    ]
+  }
+}
