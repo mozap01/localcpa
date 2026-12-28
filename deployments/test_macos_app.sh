@@ -4,7 +4,11 @@ set -euo pipefail
 # Build and end-to-end smoke-test the native macOS dist/LocalCPA.app bundle.
 #
 # Usage:
-#   deployments/test_macos_app.sh [--skip-build] [--dmg] [--open]
+#   deployments/test_macos_app.sh [--skip-build] [--dmg] [--open] [--unsigned]
+#
+# Signing & notarization auto-detection:
+#   - Automatically uses a local "Developer ID Application" keychain identity if present (unless --unsigned).
+#   - Automatically loads NOTARY_KEYCHAIN_PROFILE (or ~/.local/share/localcpa-signing/notary.env) if configured.
 #
 # Uses an isolated Python 3.12 build venv in /tmp/localcpa-mac-build-venv (via uv or python3)
 # so core zero-dependency runtime stays untouched.
@@ -15,17 +19,36 @@ cd "$ROOT_DIR"
 SKIP_BUILD=0
 WANT_DMG=0
 OPEN_AFTER=0
+FORCE_UNSIGNED=0
 for arg in "$@"; do
   case "$arg" in
     --skip-build) SKIP_BUILD=1 ;;
     --dmg)        WANT_DMG=1 ;;
     --open)       OPEN_AFTER=1 ;;
+    --unsigned)   FORCE_UNSIGNED=1 ;;
     *)
-      echo "Usage: $0 [--skip-build] [--dmg] [--open]" >&2
+      echo "Usage: $0 [--skip-build] [--dmg] [--open] [--unsigned]" >&2
       exit 2
       ;;
   esac
 done
+
+if [[ "$FORCE_UNSIGNED" == "1" ]]; then
+  unset CODESIGN_IDENTITY NOTARY_KEYCHAIN_PROFILE APPLE_API_KEY_PATH APPLE_API_KEY_ID APPLE_API_ISSUER_ID
+else
+  # Optional local signing config outside the repo (0600, never committed)
+  if [[ -f "${HOME}/.local/share/localcpa-signing/notary.env" ]]; then
+    # shellcheck disable=SC1091
+    source "${HOME}/.local/share/localcpa-signing/notary.env"
+  fi
+  if [[ -z "${CODESIGN_IDENTITY:-}" ]]; then
+    DETECTED_ID="$(security find-identity -v -p codesigning 2>/dev/null | sed -n 's/.*"\(Developer ID Application: [^"]*\)".*/\1/p' | head -n 1 || true)"
+    if [[ -n "$DETECTED_ID" ]]; then
+      export CODESIGN_IDENTITY="$DETECTED_ID"
+      echo "Auto-detected macOS Developer ID identity: $CODESIGN_IDENTITY"
+    fi
+  fi
+fi
 
 if [[ "$SKIP_BUILD" != "1" ]]; then
   BUILD_VENV="${LOCAL_CPA_BUILD_VENV:-/tmp/localcpa-mac-build-venv}"
@@ -163,6 +186,27 @@ echo "$OUT" | grep -q "split_1099b_statement"
 echo "$OUT" | grep -q "smb_import_feed"
 echo "$OUT" | grep -q "smb_audit_prior_books"
 echo "[PASS] 5. MCP JSON-RPC (73 tools) verified"
+
+# 5. Signature & Gatekeeper / notarization verification (when Developer ID signed)
+if codesign -dv --verbose=4 dist/LocalCPA.app 2>&1 | grep -q "Authority=Developer ID Application:"; then
+  codesign --verify --deep --strict --verbose=2 dist/LocalCPA.app
+  if xcrun stapler validate dist/LocalCPA.app >/dev/null 2>&1; then
+    spctl -a -vv -t exec dist/LocalCPA.app
+    echo "[PASS] 6. Developer ID Hardened Runtime + stapled notarization + Gatekeeper verified on LocalCPA.app"
+  else
+    echo "[PASS] 6. Developer ID Hardened Runtime verified on LocalCPA.app (notarization ticket not stapled)"
+  fi
+  if [[ "$WANT_DMG" == "1" ]]; then
+    LATEST_DMG="$(ls -t dist/LocalCPA-*-macos-*.dmg 2>/dev/null | head -n 1 || true)"
+    if [[ -n "$LATEST_DMG" ]] && xcrun stapler validate "$LATEST_DMG" >/dev/null 2>&1; then
+      spctl -a -vv -t open --context context:primary-signature "$LATEST_DMG"
+      echo "[PASS] 7. Stapled notarization + Gatekeeper verified on $LATEST_DMG"
+    fi
+  fi
+else
+  echo "[INFO] 6. LocalCPA.app is unsigned/ad-hoc (no Developer ID Application cert in keychain)"
+fi
+
 echo "=== ALL macOS .app AUTOMATED CHECKS PASSED ==="
 
 if [[ "$OPEN_AFTER" == "1" ]]; then

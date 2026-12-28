@@ -1885,6 +1885,7 @@ def create_server(
                     period_start = _qs_first(qs, "period_start")
                     period_end = _qs_first(qs, "period_end")
                     csv_preset = _qs_first(qs, "csv_preset", "auto") or "auto"
+                    self._body_consumed = True
                     csv_bytes = self.rfile.read(clen)
                     res = import_bank_csv(
                         slug,
@@ -1934,6 +1935,7 @@ def create_server(
                     vision_backend = _qs_first(qs, "vision_backend", "auto") or "auto"
                     lan_raw = (_qs_first(qs, "allow_private_lan", "") or "").strip().lower()
                     allow_private_lan = lan_raw in ("1", "true", "yes")
+                    self._body_consumed = True
                     pdf_bytes = self.rfile.read(clen)
                     if not pdf_bytes[:5] == PDF_MAGIC:
                         raise _UnsupportedMediaTypeError(
@@ -1982,6 +1984,7 @@ def create_server(
                     r_date = _qs_first(qs, "receipt_date")
                     vendor_hint = _qs_first(qs, "vendor_hint", "") or ""
                     note = _qs_first(qs, "note", "") or ""
+                    self._body_consumed = True
                     rcpt_bytes = self.rfile.read(clen)
                     try:
                         detect_receipt_mime(rcpt_bytes)

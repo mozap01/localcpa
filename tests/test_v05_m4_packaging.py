@@ -24,11 +24,23 @@ class TestPackagingAndReleasePrep(unittest.TestCase):
         spec_path = ROOT / "packaging" / "local_cpa.spec"
         launcher_path = ROOT / "packaging" / "desktop_launcher.py"
         mac_script = ROOT / "packaging" / "build_macos.sh"
+        mac_entitlements = ROOT / "packaging" / "entitlements.plist"
         win_script = ROOT / "packaging" / "build_windows.ps1"
         doc_path = ROOT / "docs" / "release-packaging.md"
 
-        for p in (spec_path, launcher_path, mac_script, win_script, doc_path):
+        for p in (spec_path, launcher_path, mac_script, mac_entitlements, win_script, doc_path):
             self.assertTrue(p.is_file(), f"Missing packaging artifact: {p}")
+
+        entitlements_txt = mac_entitlements.read_text(encoding="utf-8")
+        self.assertIn("com.apple.security.cs.allow-unsigned-executable-memory", entitlements_txt)
+        self.assertIn("com.apple.security.cs.disable-library-validation", entitlements_txt)
+        self.assertIn("com.apple.security.device.audio-input", entitlements_txt)
+
+        mac_script_txt = mac_script.read_text(encoding="utf-8")
+        self.assertNotIn("codesign --deep", mac_script_txt)
+        self.assertIn("xcrun notarytool submit", mac_script_txt)
+        self.assertIn("xcrun stapler staple", mac_script_txt)
+        self.assertIn("hdiutil create", mac_script_txt)
 
         spec_txt = spec_path.read_text(encoding="utf-8")
         self.assertIn("local_cpa/static", spec_txt)
