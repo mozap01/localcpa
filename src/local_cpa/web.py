@@ -791,7 +791,12 @@ def run_local_llm_chat(
             if stream_openai:
                 payload["stream"] = True
             if no_think:
-                payload["chat_template_kwargs"] = {"enable_thinking": False}
+                # Preserve reasoning_effort="low" alongside enable_thinking=False so
+                # Muse-Glimmer-1.5 Jinja never resets to xhigh when per-request kwargs override server defaults.
+                payload["chat_template_kwargs"] = {
+                    "enable_thinking": False,
+                    "reasoning_effort": "low",
+                }
             req = urllib.request.Request(
                 endpoint,
                 data=json.dumps(payload).encode("utf-8"),

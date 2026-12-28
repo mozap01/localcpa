@@ -4468,7 +4468,7 @@
 
       if (headlineEl) {
         if (rec.tier_id === "tier3_workstation_35b") {
-          headlineEl.textContent = "Suggested Bundle: Flagship 35B Accounting AI + Offline Voice Notes";
+          headlineEl.textContent = "Suggested Bundle: Flagship 30B Accounting AI + Offline Voice Notes";
         } else if (rec.tier_id === "tier2_office_box_14b") {
           headlineEl.textContent = "Suggested Bundle: Pro 18B Accounting AI + Offline Voice Notes";
         } else if (!isLightMachine) {

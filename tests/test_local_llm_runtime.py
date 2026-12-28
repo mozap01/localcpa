@@ -156,9 +156,29 @@ class TestLocalLLMRuntime(unittest.TestCase):
         self.assertEqual(tier2.filename, "LocalCPA-Qwen3.5-18B-A3B-v0.2-E128-UD-Tacita-Imatrix-Q4_K_XL.gguf")
         self.assertEqual(tier2.reasoning_format, DEFAULT_REASONING_FORMAT)
         self.assertEqual(tier2.reasoning_budget, DEFAULT_REASONING_BUDGET)
-        self.assertEqual(tier3.filename, "LocalCPA-Qwen3.5-35B-A3B-v0.1-E256-UD-Tacita-v4-Q4_K_XL.gguf")
-        self.assertEqual(tier3.reasoning_format, DEFAULT_REASONING_FORMAT)
-        self.assertEqual(tier3.reasoning_budget, DEFAULT_REASONING_BUDGET)
+        self.assertEqual(tier3.filename, "LocalCPA-Muse-Glimmer-1.5-30B-v0.2-UD-Q4_K_XL.gguf")
+        self.assertEqual(tier3.reasoning_format, "deepseek")
+        self.assertEqual(tier3.reasoning_budget, 640)
+        self.assertTrue(tier3.reasoning_preserve)
+        self.assertEqual(tier3.chat_template_kwargs, '{"reasoning_effort":"low"}')
+
+        cmd_glimmer = build_llama_server_command(
+            Path("/bin/llama-server"),
+            Path("/glimmer.gguf"),
+            alias=tier3.short_alias,
+            port=18090,
+            ctx_size=tier3.ctx_size,
+            parallel_slots=tier3.parallel_slots,
+            n_gpu_layers=999,
+            reasoning_format=tier3.reasoning_format,
+            reasoning_budget=tier3.reasoning_budget,
+            reasoning_preserve=tier3.reasoning_preserve,
+            chat_template_kwargs=tier3.chat_template_kwargs,
+        )
+        self.assertIn("--reasoning-preserve", cmd_glimmer)
+        ctk_idx = cmd_glimmer.index("--chat-template-kwargs")
+        self.assertEqual(cmd_glimmer[ctk_idx + 1], '{"reasoning_effort":"low"}')
+        self.assertEqual(cmd_glimmer[cmd_glimmer.index("--reasoning-budget") + 1], "640")
 
         cmd = build_llama_server_command(
             Path("/bin/llama-server"),

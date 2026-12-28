@@ -70,60 +70,61 @@ class EngineArtifactSpec:
         return round(self.size_bytes / (1024 ** 2), 1) if self.size_bytes > 0 else 0.0
 
 
-# Official MIT prebuilt `ggml-org/llama.cpp` release `b13604` binaries (supports Qwen3 & Qwen3.5 Gated DeltaNet).
+# Official MIT prebuilt `ggml-org/llama.cpp` release `b13735` binaries
+# (supports Qwen3.5/Qwen3.6 Gated DeltaNet AND Muse-Glimmer-1.5 dense + mtmd vision).
 PINNED_LLAMA_ENGINES: Dict[str, EngineArtifactSpec] = {
     "macos_arm64_metal": EngineArtifactSpec(
         engine_id="macos_arm64_metal",
         display_name="LocalCPA Offline Engine (macOS Apple Silicon · Metal)",
-        url="https://github.com/ggml-org/llama.cpp/releases/download/b13604/llama-b13604-bin-macos-arm64.tar.gz",
-        filename="llama-b13604-bin-macos-arm64.tar.gz",
-        size_bytes=17895688,
-        expected_sha256="6f1b5a131eb41899f116b56f26fb7d41853b9eafc8d960d6f9e5231b8c109b9a",
+        url="https://github.com/ggml-org/llama.cpp/releases/download/b13735/llama-b13735-bin-macos-arm64.tar.gz",
+        filename="llama-b13735-bin-macos-arm64.tar.gz",
+        size_bytes=17927272,
+        expected_sha256="2a8e235b089ba4153fda75624be15b431543e180b1824c9f8c4ea7cc7567d578",
         archive_kind="tar.gz",
     ),
     "windows_x64_vulkan": EngineArtifactSpec(
         engine_id="windows_x64_vulkan",
         display_name="LocalCPA Offline Engine (Windows x64 · GPU Vulkan)",
-        url="https://github.com/ggml-org/llama.cpp/releases/download/b13604/llama-b13604-bin-win-vulkan-x64.zip",
-        filename="llama-b13604-bin-win-vulkan-x64.zip",
-        size_bytes=31132407,
-        expected_sha256="9abf9b95fa803fb9f8a716b9460283511e4ac590310b72685f8b80932af94e27",
+        url="https://github.com/ggml-org/llama.cpp/releases/download/b13735/llama-b13735-bin-win-vulkan-x64.zip",
+        filename="llama-b13735-bin-win-vulkan-x64.zip",
+        size_bytes=31199813,
+        expected_sha256="846bee5b71f06f9b371939bba1d1abcda13944891eb5d7abe24ca66ba386514e",
         archive_kind="zip",
     ),
     "windows_x64_cpu": EngineArtifactSpec(
         engine_id="windows_x64_cpu",
         display_name="LocalCPA Offline Engine (Windows x64 · Universal CPU)",
-        url="https://github.com/ggml-org/llama.cpp/releases/download/b13604/llama-b13604-bin-win-cpu-x64.zip",
-        filename="llama-b13604-bin-win-cpu-x64.zip",
-        size_bytes=27749871,
-        expected_sha256="93bcd6979ef190fe4b42358e9bb2fdd2f46a9472ca67c5bf060ec00e883bd51c",
+        url="https://github.com/ggml-org/llama.cpp/releases/download/b13735/llama-b13735-bin-win-cpu-x64.zip",
+        filename="llama-b13735-bin-win-cpu-x64.zip",
+        size_bytes=27794999,
+        expected_sha256="00c6c040dd4937e81dd1a0c9960a2e7c26d6b72eb80c0c69d4c42e1f679c21fc",
         archive_kind="zip",
     ),
     "windows_arm64_cpu": EngineArtifactSpec(
         engine_id="windows_arm64_cpu",
         display_name="LocalCPA Offline Engine (Windows ARM64)",
-        url="https://github.com/ggml-org/llama.cpp/releases/download/b13604/llama-b13604-bin-win-cpu-arm64.zip",
-        filename="llama-b13604-bin-win-cpu-arm64.zip",
-        size_bytes=15572953,
-        expected_sha256="50a58efd9794bac842a9c8317d9e7de5c73d7175692f88ce8a902b4b6d6acb79",
+        url="https://github.com/ggml-org/llama.cpp/releases/download/b13735/llama-b13735-bin-win-cpu-arm64.zip",
+        filename="llama-b13735-bin-win-cpu-arm64.zip",
+        size_bytes=15614961,
+        expected_sha256="a524589a0ca44e1f4c99a08d9c0070dced51bdf915c4e1d02c38f9050bfedfe7",
         archive_kind="zip",
     ),
     "linux_x64_cpu": EngineArtifactSpec(
         engine_id="linux_x64_cpu",
         display_name="LocalCPA Offline Engine (Linux x64)",
-        url="https://github.com/ggml-org/llama.cpp/releases/download/b13604/llama-b13604-bin-ubuntu-x64.tar.gz",
-        filename="llama-b13604-bin-ubuntu-x64.tar.gz",
-        size_bytes=24796188,
-        expected_sha256="67a0d80fd05b0deaaf26825eeae23508dc96aef8083047dd6e8029b0a859fd49",
+        url="https://github.com/ggml-org/llama.cpp/releases/download/b13735/llama-b13735-bin-ubuntu-x64.tar.gz",
+        filename="llama-b13735-bin-ubuntu-x64.tar.gz",
+        size_bytes=24846639,
+        expected_sha256="225f8bc8050b5a897390e2d686dff5c61603c1f830351d2c2563855ad09f9dd5",
         archive_kind="tar.gz",
     ),
     "linux_arm64_cpu": EngineArtifactSpec(
         engine_id="linux_arm64_cpu",
         display_name="LocalCPA Offline Engine (Linux ARM64)",
-        url="https://github.com/ggml-org/llama.cpp/releases/download/b13604/llama-b13604-bin-ubuntu-arm64.tar.gz",
-        filename="llama-b13604-bin-ubuntu-arm64.tar.gz",
-        size_bytes=20220051,
-        expected_sha256="caa9179d780f9f4fd2929691932b6db68e987056422945ebb2b7d4d2bf343b5a",
+        url="https://github.com/ggml-org/llama.cpp/releases/download/b13735/llama-b13735-bin-ubuntu-arm64.tar.gz",
+        filename="llama-b13735-bin-ubuntu-arm64.tar.gz",
+        size_bytes=20276449,
+        expected_sha256="1dc76c337e1f57d57fcd62eb429d339a52b83dc3e7acdbc32569e47b4e468261",
         archive_kind="tar.gz",
     ),
 }
@@ -146,6 +147,8 @@ class ModelTierSpec:
     short_alias: str = "localcpa"
     reasoning_format: Optional[str] = DEFAULT_REASONING_FORMAT
     reasoning_budget: Optional[int] = DEFAULT_REASONING_BUDGET
+    reasoning_preserve: bool = False
+    chat_template_kwargs: Optional[str] = None
 
     @property
     def approx_size_gb(self) -> float:
@@ -183,9 +186,9 @@ class RuntimeRecommendation:
 # 100/100 calc_ab_100, 203/214 core+acceptable, 8/8 AgenticClose-8), `tier2_office_box_14b`
 # (`LocalCPA-Qwen3.5-18B-A3B-v0.2-E128-UD-Tacita-Imatrix-Q4_K_XL.gguf`, 128-expert carved hybrid MoE,
 # 250/266 total core, 203/214 core, 18/20 MultiNiche-20, 8/8 AgenticClose-8 in 59.3s), and
-# `tier3_workstation_35b` (`LocalCPA-Qwen3.5-35B-A3B-v0.1-E256-UD-Tacita-v4-Q4_K_XL.gguf`, full uncut
-# 256-expert hybrid MoE, 19/20 MultiNiche-20 record, 8/8 HandsOn-8, 8/8 AgenticClose-8) all run natively
-# on pinned `ggml-org/llama.cpp` `b13604`.
+# `tier3_workstation_35b` (`LocalCPA-Muse-Glimmer-1.5-30B-v0.2-UD-Q4_K_XL.gguf`, 257/266 strict /
+# 259/266 core, 24/24 TaxBench-24, 29/30 Red-Team-30 strict, 70/70 MessyAuditDocs-70) all run natively
+# on pinned `ggml-org/llama.cpp` `b13735`.
 MODEL_TIERS: Tuple[ModelTierSpec, ...] = (
     ModelTierSpec(
         tier_id="tier0_deterministic",
@@ -236,19 +239,21 @@ MODEL_TIERS: Tuple[ModelTierSpec, ...] = (
     ),
     ModelTierSpec(
         tier_id="tier3_workstation_35b",
-        display_name="LocalCPA Assistant (Flagship 35B MoE)",
-        plain_english_label="Best for 48–128 GB Mac Studio or 24–32 GB RTX Workstation · Uncut 35B-A3B E=256 flagship",
-        repo_id="mzeidan/LocalCPA-Qwen3.5-35B-A3B-v0.1-GGUF",
-        filename="LocalCPA-Qwen3.5-35B-A3B-v0.1-E256-UD-Tacita-v4-Q4_K_XL.gguf",
-        size_bytes=21304498368,
+        display_name="LocalCPA Assistant (Flagship 30B Muse-Glimmer)",
+        plain_english_label="Best for 48–128 GB Mac Studio or 24–32 GB RTX Workstation · 30B flagship (257/266 strict, 24/24 TaxBench)",
+        repo_id="mzeidan/LocalCPA-Muse-Glimmer-1.5-30B-v0.2-GGUF",
+        filename="LocalCPA-Muse-Glimmer-1.5-30B-v0.2-UD-Q4_K_XL.gguf",
+        size_bytes=17699185216,
         min_ram_gb=48,
         min_vram_gb=24,
-        ctx_size=16384,
+        ctx_size=32768,
         parallel_slots=1,
-        expected_sha256="7d0966a23df687c5d0feda21b7fec29b3ab649d5559eefd6c9fd2c75d83c3066",
+        expected_sha256="76cf412a0dc413244671266e4fb3e1b07dc58dd50733e89b7973739709f61808",
         short_alias="localcpa-flagship",
-        reasoning_format=DEFAULT_REASONING_FORMAT,
-        reasoning_budget=DEFAULT_REASONING_BUDGET,
+        reasoning_format="deepseek",
+        reasoning_budget=640,
+        reasoning_preserve=True,
+        chat_template_kwargs='{"reasoning_effort":"low"}',
     ),
 )
 
@@ -429,7 +434,7 @@ def recommend_tier(hw: HardwareProfile, *, disk_headroom_gb: float = 4.0) -> Run
             n_gpu_layers=999,
             reason_plain_english=(
                 f"Your workstation ({hw.total_ram_gb:.0f} GB memory) is ready for the "
-                f"Flagship 35B MoE offline accounting assistant (~{tier3.approx_size_gb:.1f} GB one-time download)."
+                f"Flagship 30B Muse-Glimmer offline accounting assistant (~{tier3.approx_size_gb:.1f} GB one-time download)."
             ),
         )
 
@@ -1037,6 +1042,8 @@ def build_llama_server_command(
     flash_attn: bool = True,
     reasoning_format: Optional[str] = DEFAULT_REASONING_FORMAT,
     reasoning_budget: Optional[int] = DEFAULT_REASONING_BUDGET,
+    reasoning_preserve: bool = False,
+    chat_template_kwargs: Optional[str] = None,
 ) -> List[str]:
     """Strictly loopback-only llama-server argv (zero network exposure)."""
     cmd = [
@@ -1057,6 +1064,10 @@ def build_llama_server_command(
         cmd.extend(["--reasoning-format", str(reasoning_format)])
     if reasoning_budget is not None:
         cmd.extend(["--reasoning-budget", str(int(reasoning_budget))])
+    if reasoning_preserve:
+        cmd.append("--reasoning-preserve")
+    if chat_template_kwargs:
+        cmd.extend(["--chat-template-kwargs", str(chat_template_kwargs)])
     return cmd
 
 
@@ -1384,6 +1395,8 @@ class LocalAIRuntimeManager:
                 n_gpu_layers=n_gpu_layers,
                 reasoning_format=spec.reasoning_format,
                 reasoning_budget=spec.reasoning_budget,
+                reasoning_preserve=spec.reasoning_preserve,
+                chat_template_kwargs=spec.chat_template_kwargs,
             )
             env = os.environ.copy()
             for k in ("HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "http_proxy", "https_proxy", "all_proxy"):
