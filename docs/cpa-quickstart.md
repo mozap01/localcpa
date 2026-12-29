@@ -104,13 +104,17 @@ This creates a dedicated sandbox directory with `.mcp.json` (draft-only default)
 
 ## Troubleshooting First Launch
 
-### Why do I see a security warning on Windows?
-**macOS builds (`v0.6.3+`) are Developer ID signed and Apple-notarized**, so macOS opens LocalCPA directly from Applications without a Gatekeeper block. The free **Windows** installer is not Authenticode code-signed yet, so Windows SmartScreen shows a one-time **unverified publisher** prompt — not a malware detection. For extra assurance on either platform, compare the file's SHA-256 fingerprint against `SHA256SUMS.txt` on the same Releases page (see [Verify your download](#verify-your-download-optional) below).
+### Are the Windows and Mac installers code-signed?
+**Yes — both platforms are signed and verified (`v0.6.4+`):**
+- **Windows (`LocalCPA-Setup-*-win64.exe`):** Authenticode code-signed and RFC 3161 timestamped with **Microsoft Azure Artifact Signing** (Trusted Signing).
+- **Mac (`LocalCPA-*-macos-*.dmg`):** Developer ID signed and **Apple-notarized**, so macOS opens LocalCPA directly from Applications without a Gatekeeper block.
 
-### Windows
-1. **Browser says "isn't commonly downloaded" (Edge):** hover the download → **…** → **Keep** → **Show more** → **Keep anyway**. (Chrome: click **Keep**.)
-2. **"Windows protected your PC" (blue box):** click **More info** → **Run anyway**.
-3. **"Smart App Control blocked…" or no "Run anyway" button:** your PC (or your firm's IT policy) blocks unsigned apps. Do **not** disable security settings on a firm PC — ask IT to allow `%LOCALAPPDATA%\Programs\LocalCPA\LocalCPA.exe`, or try on another computer.
+For extra assurance on either platform, compare the file's SHA-256 fingerprint against `SHA256SUMS.txt` on the same Releases page (see [Verify your download](#verify-your-download-optional) below).
+
+### Windows (Code-Signed)
+1. **Standard install:** double-click `LocalCPA-Setup-<version>-win64.exe` (installs in your user folder — no admin password needed) and launch **LocalCPA** from your Desktop or Start Menu shortcut.
+2. **Installing an older pre-`v0.6.4` build or a brand-new release before SmartScreen reputation warms up:** if Edge/Chrome flags the file or a blue **"Windows protected your PC"** prompt appears, click **More info → Run anyway** (or verify the Authenticode signature under **File Properties → Digital Signatures**).
+3. **"Smart App Control blocked…" or firm IT policy block:** do **not** disable security settings on a firm PC — ask IT to allow `%LOCALAPPDATA%\Programs\LocalCPA\LocalCPA.exe` or verify its Azure Artifact Signing signature.
 4. **Antivirus quarantined a file / "LocalCPA-mcp.exe is missing":** restore it from **Windows Security → Protection history**, or reinstall LocalCPA.
 5. **Windows 10 opens LocalCPA in Chrome or Edge instead of its own window:** normal on PCs without Microsoft Edge WebView2 installed — everything works the same.
 

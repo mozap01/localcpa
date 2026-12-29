@@ -737,6 +737,103 @@ class DesktopBridgeApi:
         return (ping, save_base64_file, save_file, quit_app)
 
 
+def _should_grant_loopback_mic_permission(
+    protocol: str,
+    host: str,
+    port: int,
+    media_type: int,
+    *,
+    allowed_host: str,
+    allowed_port: int,
+    mic_media_type: int = 1,
+) -> bool:
+    """Return True only for microphone capture on LocalCPA's exact loopback origin."""
+    return (
+        str(protocol or "").strip().lower() == "http"
+        and str(host or "").strip().lower() == str(allowed_host or "").strip().lower()
+        and int(port) == int(allowed_port)
+        and int(media_type) == int(mic_media_type)
+    )
+
+
+def _install_macos_loopback_mic_permission_handler(allowed_host: str, allowed_port: int) -> bool:
+    """Auto-grant WKWebView web-origin mic permission for LocalCPA's own loopback port.
+
+    Eliminates macOS WKWebView's confusing `Allow "127.0.0.1" to use your microphone?`
+    web-origin prompt so users only see the clean native OS `"LocalCPA" would like to
+    access the microphone` TCC prompt (with NSMicrophoneUsageDescription). All other
+    origins and camera/screen capture requests fail closed with WKPermissionDecisionDeny.
+    """
+    if sys.platform != "darwin":
+        return False
+    try:
+        import objc  # type: ignore[import-not-found]
+        import WebKit  # type: ignore[import-not-found]
+        from webview.platforms.cocoa import BrowserView  # type: ignore[import-not-found]
+    except Exception:
+        return False
+
+    delegate_cls = getattr(BrowserView, "BrowserDelegate", None)
+    if delegate_cls is None:
+        return False
+
+    sel = b"webView:requestMediaCapturePermissionForOrigin:initiatedByFrame:type:decisionHandler:"
+    grant_val = int(getattr(WebKit, "WKPermissionDecisionGrant", 1))
+    deny_val = int(getattr(WebKit, "WKPermissionDecisionDeny", 2))
+    mic_val = int(getattr(WebKit, "WKMediaCaptureTypeMicrophone", 1))
+
+    try:
+        objc.registerMetaDataForSelector(
+            b"NSObject",
+            sel,
+            {
+                "arguments": {
+                    6: {
+                        "callable": {
+                            "retval": {"type": b"v"},
+                            "arguments": {
+                                0: {"type": b"^v"},
+                                1: {"type": b"q"},
+                            },
+                        }
+                    }
+                }
+            },
+        )
+    except Exception:
+        pass
+
+    def _request_media_capture(self, _webview, origin, _frame, media_type, decision_handler):
+        decision = deny_val
+        try:
+            proto = str(origin.protocol() or "")
+            host = str(origin.host() or "")
+            port = int(origin.port() or 0)
+            if _should_grant_loopback_mic_permission(
+                proto,
+                host,
+                port,
+                int(media_type),
+                allowed_host=allowed_host,
+                allowed_port=allowed_port,
+                mic_media_type=mic_val,
+            ):
+                decision = grant_val
+        except Exception:
+            decision = deny_val
+        decision_handler(decision)
+
+    try:
+        setattr(
+            delegate_cls,
+            "webView_requestMediaCapturePermissionForOrigin_initiatedByFrame_type_decisionHandler_",
+            objc.selector(_request_media_capture, selector=sel, signature=b"v@:@@@q@?"),
+        )
+        return True
+    except Exception:
+        return False
+
+
 def _run_native_window(
     webview_mod: Any,
     srv: Any,
@@ -772,6 +869,7 @@ def _run_native_window(
     )
 
     _enable_windows_dpi_awareness()
+    _install_macos_loopback_mic_permission_handler(host, actual_port)
     win_width, win_height, win_min_size = _compute_window_geometry(_detect_primary_work_area(webview_mod))
 
     # Create window with js_api=None so pywebview's `get_nested_attribute(window._js_api, ...)`

@@ -62,11 +62,11 @@ Release notes **MUST** start with this plain-English download block (filled in w
 ## ⬇ Which file do I download?
 | Your computer | Click |
 |---|---|
-| Windows 10/11 | `LocalCPA-Setup-X.Y.Z-win64.exe` |
+| Windows 10/11 | `LocalCPA-Setup-X.Y.Z-win64.exe` (Microsoft Azure Artifact code-signed) |
 | Mac with Apple chip (M1+) | `LocalCPA-X.Y.Z-macos-arm64.dmg` (Apple-notarized) |
 | Mac with Intel processor | `LocalCPA-X.Y.Z-macos-x86_64.dmg` (Apple-notarized) |
 
-Ignore "Source code" and `portable.zip` (IT admins only). macOS builds are Developer ID signed and Apple-notarized (drag to Applications and open normally). Windows builds show a one-time SmartScreen prompt until Azure Artifact Signing is live — click-through steps: https://github.com/mozap01/localcpa/blob/main/docs/cpa-quickstart.md#troubleshooting-first-launch
+Ignore "Source code" and `portable.zip` (IT admins only). Both Windows (Microsoft Azure Artifact Signing) and macOS (Developer ID + Apple Notarization) builds are code-signed and verified — first-launch & SHA-256 verification steps: https://github.com/mozap01/localcpa/blob/main/docs/cpa-quickstart.md#troubleshooting-first-launch
 ```
 
 Create the GitHub Release, **pre-attaching `dist/LocalCPA-X.Y.Z-macos-arm64.dmg`** built in Gate 2 (`release-desktop.yml` auto-detects the pre-attached `arm64` DMG, skips GitHub's congested `macos-latest` queue, builds Windows x64 + Intel macOS `x86_64`, includes the `arm64` DMG in `SHA256SUMS.txt`, and finishes 100% green):

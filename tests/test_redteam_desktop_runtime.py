@@ -630,6 +630,18 @@ class TestRedTeamDesktopRuntime(unittest.TestCase):
             self.assertEqual(res["state"], "idle")
             self.assertFalse(vmgr.models_dir.exists())
 
+    def test_macos_loopback_mic_permission_guard_strict_origin_and_type(self) -> None:
+        dl = _load_desktop_launcher()
+        fn = dl._should_grant_loopback_mic_permission
+        # Exact loopback HTTP origin + microphone -> grant
+        self.assertTrue(fn("http", "127.0.0.1", 8742, 1, allowed_host="127.0.0.1", allowed_port=8742))
+        # Wrong port, wrong host, wrong protocol, or camera/both -> deny
+        self.assertFalse(fn("http", "127.0.0.1", 8743, 1, allowed_host="127.0.0.1", allowed_port=8742))
+        self.assertFalse(fn("http", "evil.example", 8742, 1, allowed_host="127.0.0.1", allowed_port=8742))
+        self.assertFalse(fn("https", "127.0.0.1", 8742, 1, allowed_host="127.0.0.1", allowed_port=8742))
+        self.assertFalse(fn("http", "127.0.0.1", 8742, 0, allowed_host="127.0.0.1", allowed_port=8742))
+        self.assertFalse(fn("http", "127.0.0.1", 8742, 2, allowed_host="127.0.0.1", allowed_port=8742))
+
 
 if __name__ == "__main__":
     unittest.main()
