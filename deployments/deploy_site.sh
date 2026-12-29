@@ -27,7 +27,7 @@ import re, sys
 from pathlib import Path
 
 site = Path(sys.argv[1])
-asset_re = re.compile(r'(?:href|src)="(/(?:home\.css|styles\.css|theme\.js|home\.js)(?:\?v=[^"]+)?)')
+asset_re = re.compile(r'(?:href|src)="(/(?:home\.css|styles\.css|theme\.js|home\.js|download\.js)(?:\?v=[^"]+)?)')
 seen: dict[str, set[str]] = {}
 for html in sorted(site.rglob("*.html")):
     txt = html.read_text(encoding="utf-8")
@@ -68,9 +68,9 @@ else
 fi
 
 echo "=== 4. Verifying live https://localcpa.app/ HTTP 200 & strict CSP ==="
-for path in "/" "/llms.txt" "/llms-full.txt" "/pricing/" $ACTIVE_ASSETS; do
+for path in "/" "/download/" "/llms.txt" "/llms-full.txt" "/pricing/" $ACTIVE_ASSETS; do
   url="https://localcpa.app${path}"
-  hdrs="$(curl -fsSI "$url")"
+  hdrs="$(curl -fsSI --retry 3 --retry-delay 2 --retry-all-errors "$url")"
   code="$(printf '%s\n' "$hdrs" | head -n 1 | awk '{print $2}')"
   if [[ "$code" != "200" ]]; then
     echo "ERROR: $url returned HTTP $code" >&2

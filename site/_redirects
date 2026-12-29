@@ -1,4 +1,5 @@
-/download https://github.com/mozap01/localcpa/releases/latest 302
-/github https://github.com/mozap01/localcpa 302
-/pypi https://pypi.org/project/localcpa/ 302
-/mcp /ai-agent-bookkeeping/ 301
+/download/windows https://github.com/mozap01/localcpa/releases/download/v0.6.3/LocalCPA-Setup-0.6.3-win64.exe 302
+/download/mac-apple-silicon https://github.com/mozap01/localcpa/releases/download/v0.6.3/LocalCPA-0.6.3-macos-arm64.dmg 302
+/download/mac-intel https://github.com/mozap01/localcpa/releases/download/v0.6.3/LocalCPA-0.6.3-macos-x86_64.dmg 302
+/download/windows-portable https://github.com/mozap01/localcpa/releases/download/v0.6.3/LocalCPA-0.6.3-win64-portable.zip 302
+/download/sha256 https://github.com/mozap01/localcpa/releases/download/v0.6.3/SHA256SUMS.txt 302

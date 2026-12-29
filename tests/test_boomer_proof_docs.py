@@ -341,6 +341,9 @@ class TestEightFileVersionSync(unittest.TestCase):
 
         self.assertIn(__version__, _read("tests/test_v03_m1_foundation.py"))
         self.assertIn(__version__, _read("tests/test_v05_m4_packaging.py"))
+        self.assertIn(f"v{__version__}", _read("site/download/index.html"))
+        self.assertIn(f"LocalCPA-Setup-{__version__}-win64.exe", _read("site/download/index.html"))
+        self.assertIn(f"LocalCPA-Setup-{__version__}-win64.exe", _read("site/_redirects"))
 
 
 class TestOnboardingWording(unittest.TestCase):
@@ -371,6 +374,16 @@ class TestWebUIFirstRun(unittest.TestCase):
         self.assertIn("agent-banner", app_js)
         self.assertIn("applyLocalAiAvailability", app_js)
         self.assertIn('id="ag-ask-offline-hint"', html)
+
+        # First-launch featured card must surface instant 0-MB Apex Demo / CSV start BEFORE multi-GB AI bundle
+        empty_block = html[html.index('id="agent-empty-state"'):html.index('id="agent-active-body"')]
+        self.assertLess(empty_block.index('id="agent-btn-seed-demo"'), empty_block.index('id="empty-btn-open-ai"'))
+        self.assertIn('data-open-support="1"', html)
+
+        # Default guided dropzone must wire dragover/drop and auto-slugify client names
+        self.assertIn("setAgentImportFile", app_js)
+        self.assertIn("slugifyWorkspaceName", app_js)
+        self.assertIn("Balances not entered yet", app_js)
 
         self.assertNotIn("Tier 0: Deterministic", html)
         self.assertNotIn("Tier 0: Deterministic", app_js)

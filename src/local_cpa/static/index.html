@@ -24,7 +24,7 @@
   </div>
   <div class="topbar-pills">
     <span class="pill pill-ok">Offline · On This PC Only (IRC § 7216 Safe)</span>
-    <button type="button" class="pill pill-ai-cta pill-btn" id="pill-ai-status" data-open-offline-ai="1" title="Click to scan this PC for a 1-click Private Offline AI bundle or connect Claude / Grok.">+ Set Up AI (Local or Claude/Grok)</button>
+    <button type="button" class="pill pill-ai-cta pill-btn" id="pill-ai-status" data-open-offline-ai="1" title="Optional: scan this PC for a 1-click Private Offline AI bundle or connect Claude / Grok.">+ Optional AI</button>
     <span class="pill pill-neutral" id="pill-chain-status">Firm View</span>
     <button type="button" class="btn-view-toggle btn-setup-cta" id="btn-open-setup">Setup &amp; Connections</button>
     <button type="button" class="btn-view-toggle hidden" id="btn-stop-server">Stop LocalCPA</button>
@@ -37,36 +37,36 @@
 <section id="agent-shell" class="agent-shell">
   <div id="agent-banner" class="banner hidden mb-10" role="status" aria-live="polite"></div>
   <div id="agent-empty-state" class="agent-empty agent-empty-wide">
-    <h1>Your Private Local CPA Workbench</h1>
-    <p>Drop in messy bank statements, answer plain-English review cards, and export tax-ready financials. First, pick how you want to work:</p>
+    <h1>Start With Sample Books or Drop Your Bank CSV</h1>
+    <p>See reconciled statements, plain-English CPA review cards, and tax-ready lead sheets in seconds. Everything stays 100% on this computer (IRC § 7216-safe):</p>
 
     <div class="mode-choice-grid" id="empty-ai-callout">
       <div class="mode-choice-card mode-choice-featured">
-        <span class="paper-pill ok" id="empty-ai-badge">100% On This PC · IRC § 7216 Safe</span>
-        <h3 id="empty-ai-title">Truly Local AI Bundle</h3>
-        <p class="hint" id="empty-ai-desc">Zero cloud uploads. We scan this computer's memory &amp; disk and recommend the best offline AI + voice bundle for your hardware.</p>
-        <button type="button" class="btn-pop" id="empty-btn-open-ai" data-open-offline-ai="1">Scan My PC &amp; Get Bundle</button>
+        <span class="paper-pill ok">Start Here · 0 MB · Instant</span>
+        <h3>1. Sample Books or Your CSV</h3>
+        <p class="hint">Open the 12-month sample business right away (8 tied-out statements, CPA review cards, and live Schedule C), or start a clean vault for your own bank CSV or PDF.</p>
+        <div class="btn-row mode-choice-actions">
+          <button type="button" class="btn-pop" id="agent-btn-seed-demo" data-action="seed-demo">Load Sample Client (Apex Plumbing Demo)</button>
+          <button type="button" class="btn-pop-sec" id="agent-btn-new-client">+ Start My Own Books (CSV / PDF)</button>
+        </div>
       </div>
 
       <div class="mode-choice-card">
-        <span class="paper-pill info">Use Your Existing AI</span>
-        <h3>Claude Desktop or Grok</h3>
+        <span class="paper-pill info" id="empty-ai-badge">Optional · 100% On This PC</span>
+        <h3 id="empty-ai-title">2. Private Local AI &amp; Voice</h3>
+        <p class="hint" id="empty-ai-desc">Zero cloud uploads (IRC § 7216-safe). Scan this PC anytime for a recommended 1-click offline AI + voice bundle.</p>
+        <button type="button" class="btn-pop-sec" id="empty-btn-open-ai" data-open-offline-ai="1">Scan My PC &amp; Get Bundle</button>
+      </div>
+
+      <div class="mode-choice-card">
+        <span class="paper-pill info">Optional · Use Existing AI</span>
+        <h3>3. Claude Desktop or Grok</h3>
         <p class="hint">Already pay for Claude or use Grok? Connect LocalCPA's 73 exact-math accounting &amp; tax tools in one click (great for the sample client or per firm policy).</p>
         <button type="button" class="btn-pop-sec" id="empty-btn-open-cloud-ai" data-open-cloud-ai="1">Connect Claude / Grok</button>
       </div>
-
-      <div class="mode-choice-card">
-        <span class="paper-pill">0 MB Download · Instant</span>
-        <h3>Exact Math Only (No AI)</h3>
-        <p class="hint">Tie out bank CSVs/PDFs to $0.00, review payees, and export Schedule C, 1099-NEC, Excel &amp; .zip binders immediately without any AI.</p>
-        <div class="btn-row btn-row-center">
-          <button type="button" class="btn-pop" id="agent-btn-seed-demo" data-action="seed-demo">Load Sample Client (Apex Plumbing Demo)</button>
-          <button type="button" class="btn-pop-sec" id="agent-btn-new-client">+ New Client Workspace</button>
-        </div>
-      </div>
     </div>
 
-    <p class="hint">You can switch modes anytime from <strong>Setup &amp; Connections</strong> in the top bar.</p>
+    <p class="hint">You can switch modes anytime from <strong>Setup &amp; Connections</strong> in the top bar. Hit a snag or a bank CSV format that didn't parse? <button type="button" class="link-btn" data-open-support="1">Help &amp; Feedback</button></p>
   </div>
 
   <div id="agent-active-body" class="hidden">
@@ -138,33 +138,38 @@
               <div id="ag-add-acct-box" class="ag-add-acct-box hidden">
                 <div class="ag-add-acct-grid">
                   <div>
-                    <label for="ag-ba-kind">Account Kind</label>
+                    <label for="ag-ba-kind">Account Type</label>
                     <select id="ag-ba-kind">
-                      <option value="checking">Checking (Asset)</option>
-                      <option value="credit_card">Credit Card (Liability)</option>
-                      <option value="savings">Savings (Asset)</option>
+                      <option value="checking">Checking Account</option>
+                      <option value="credit_card">Credit Card</option>
+                      <option value="savings">Savings Account</option>
                     </select>
                   </div>
                   <div>
-                    <label for="ag-ba-code">GL Account Code</label>
-                    <input id="ag-ba-code" type="text" placeholder="1010 or 2110" />
+                    <label for="ag-ba-inst">Bank or Card Name</label>
+                    <input id="ag-ba-inst" type="text" placeholder="e.g. Chase, Amex, Credit Union" />
                   </div>
-                  <div>
-                    <label for="ag-ba-inst">Institution (optional)</label>
-                    <input id="ag-ba-inst" type="text" placeholder="e.g. Chase, Amex" />
-                  </div>
-                  <div>
+                  <div class="span-2">
                     <label for="ag-ba-last4">Last 4 Digits (optional)</label>
                     <input id="ag-ba-last4" type="text" maxlength="4" placeholder="4821" />
                   </div>
-                  <div class="span-2">
-                    <label for="ag-ba-sign">CSV Sign Convention</label>
-                    <select id="ag-ba-sign">
-                      <option value="positive_inflow">Positive = Inflow / Deposit</option>
-                      <option value="positive_outflow">Positive = Outflow / Charge</option>
-                      <option value="split_dr_cr">Split Debit &amp; Credit Columns</option>
-                    </select>
-                  </div>
+                  <details class="span-2 ag-adv-details">
+                    <summary>Advanced accounting options (GL code &amp; CSV sign auto-filled)</summary>
+                    <div class="ag-add-acct-grid mt-10">
+                      <div>
+                        <label for="ag-ba-code">GL Account Code</label>
+                        <input id="ag-ba-code" type="text" placeholder="1010 or 2110" />
+                      </div>
+                      <div>
+                        <label for="ag-ba-sign">CSV Sign Convention</label>
+                        <select id="ag-ba-sign">
+                          <option value="positive_inflow">Positive = Inflow / Deposit</option>
+                          <option value="positive_outflow">Positive = Outflow / Charge</option>
+                          <option value="split_dr_cr">Split Debit &amp; Credit Columns</option>
+                        </select>
+                      </div>
+                    </div>
+                  </details>
                 </div>
                 <div id="ag-ba-error" class="banner banner-err hidden mt-10"></div>
                 <div class="btn-row mt-10">
@@ -174,23 +179,24 @@
               </div>
             </div>
             <div>
-              <label for="ag-opening">Opening Balance ($)</label>
-              <input id="ag-opening" type="text" placeholder="104164.50" />
+              <label for="ag-opening">Opening Balance ($ · optional)</label>
+              <input id="ag-opening" type="text" placeholder="Optional for quick CSV preview" />
             </div>
             <div>
-              <label for="ag-closing">Closing Balance ($)</label>
-              <input id="ag-closing" type="text" placeholder="108459.00" />
+              <label for="ag-closing">Closing Balance ($ · optional)</label>
+              <input id="ag-closing" type="text" placeholder="Optional for quick CSV preview" />
             </div>
             <div class="span-2">
-              <div id="ag-dropzone" class="agent-dropzone" tabindex="0">
+              <div id="ag-dropzone" class="agent-dropzone" tabindex="0" role="button" aria-label="Choose or drop a bank CSV or PDF statement">
                 <input id="ag-file-input" type="file" accept=".csv,.pdf,text/csv,application/pdf" class="sr-only" />
                 <span id="ag-file-label">Click or drop a Chase, BofA, Amex, Wells Fargo CSV or PDF</span>
               </div>
               <div class="privacy-trust-badge" role="note">100% Local (127.0.0.1) · Zero bytes uploaded · IRC § 7216-safe</div>
             </div>
             <div class="span-2 btn-row">
-              <button type="submit" class="btn-pop" id="ag-btn-import">Import &amp; Verify Tie-Out</button>
+              <button type="submit" class="btn-pop" id="ag-btn-import">Import Statement</button>
             </div>
+            <p class="span-2 hint ag-import-hint">Leave balances blank to preview transactions immediately, or enter statement opening &amp; closing balances to verify an exact $0.00 tie-out. <button type="button" class="link-btn" data-open-support="1">Bank CSV didn't parse?</button></p>
           </form>
           <div id="ag-import-result" class="mt-10 hidden"></div>
         </div>
@@ -1039,12 +1045,8 @@
       <button type="button" class="btn-close" data-close-modal="modal-new-client" aria-label="Close">×</button>
     </div>
     <form id="form-new-client" class="form-grid">
-      <div>
-        <label for="nc-slug">Workspace Slug (a-z, 0-9, -, _)</label>
-        <input id="nc-slug" type="text" required placeholder="acme-plumbing-2026" />
-      </div>
-      <div>
-        <label for="nc-name">Client Display Name</label>
+      <div class="span-2">
+        <label for="nc-name">Business or Client Name</label>
         <input id="nc-name" type="text" required placeholder="Acme Plumbing LLC" />
       </div>
       <div>
@@ -1052,7 +1054,7 @@
         <input id="nc-year" type="number" value="2026" min="2020" max="2035" required />
       </div>
       <div>
-        <label for="nc-template">Entity / Tax Template</label>
+        <label for="nc-template">Entity / Tax Return Type</label>
         <select id="nc-template">
           <option value="schedule-c-cash">Schedule C — Sole Prop / Single-Member LLC</option>
           <option value="c-corp-1120">Form 1120 — C-Corporation (21% Federal)</option>
@@ -1062,7 +1064,7 @@
         </select>
       </div>
       <div>
-        <label for="nc-status">Filing Status</label>
+        <label for="nc-status">Owner Filing Status</label>
         <select id="nc-status">
           <option value="single">Single</option>
           <option value="mfj">Married Filing Jointly</option>
@@ -1071,12 +1073,16 @@
         </select>
       </div>
       <div>
-        <label for="nc-industry">Industry / Business Activity</label>
+        <label for="nc-industry">Industry / Activity (optional)</label>
         <input id="nc-industry" type="text" placeholder="Residential Plumbing Contractor" />
       </div>
       <div>
         <label for="nc-ein">EIN Last 4 (optional)</label>
         <input id="nc-ein" type="text" maxlength="4" placeholder="1234" />
+      </div>
+      <div>
+        <label for="nc-slug">Folder ID (auto-filled)</label>
+        <input id="nc-slug" type="text" required placeholder="acme-plumbing-llc-2026" />
       </div>
       <div class="span-2">
         <div id="nc-error" class="banner banner-err hidden"></div>
@@ -1365,15 +1371,18 @@
       </div>
     </div>
 
-    <details class="mt-10">
-      <summary class="hint">System Health &amp; Support Diagnostics</summary>
+    <details class="mt-10" id="setup-support-details">
+      <summary class="hint">Help, Feedback &amp; Redacted Support Diagnostics</summary>
+      <p class="hint mt-10">LocalCPA sends zero automatic telemetry. If a bank or credit-union CSV didn't parse or something felt rough, copy the redacted report below (zero client names, file paths, or numbers) and open an issue at <code>github.com/mozap01/localcpa/issues</code> or message <code>@mozap01</code> on X.</p>
       <div id="setup-doctor-summary" class="mt-10 mb-10">
         <p class="hint">Checking your local LocalCPA vault, PDF support, offline AI, and Claude Desktop status...</p>
       </div>
       <div class="btn-row">
         <button type="button" class="btn btn-sec" id="btn-setup-copy-diag">Copy Redacted Support Report</button>
+        <button type="button" class="btn btn-sec" id="btn-setup-copy-feedback-url">Copy GitHub Issues Link</button>
         <button type="button" class="btn btn-sec" data-close-modal="modal-setup">Close</button>
       </div>
+      <div id="setup-support-result" class="mt-10 hidden"></div>
     </details>
   </div>
 </div>

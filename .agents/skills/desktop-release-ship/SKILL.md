@@ -21,6 +21,7 @@ Update the version string `X.Y.Z` across every canonical file:
 6. `packaging/localcpa_windows.iss` (`#define AppVersion`)
 7. `tests/test_v03_m1_foundation.py`
 8. `tests/test_v05_m4_packaging.py`
+9. `site/download/index.html` and `site/_redirects` (keep `/download/` direct `.exe`/`.dmg` URLs aligned; deploy `site/` via `deployments/deploy_site.sh` immediately after Step 6 attaches the new GitHub Release assets)
 
 Verify no stale previous-version strings remain in code/manifests:
 ```bash

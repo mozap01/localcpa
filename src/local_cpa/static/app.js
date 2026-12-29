@@ -24,6 +24,8 @@
     pendingAskTxnIds: [],
     lastReconCheck: null,
     selectedCsvFile: null,
+    selectedAgentFile: null,
+    ncSlugTouched: false,
     onboardingDismissed: false,
     aiCalloutDismissed: false,
     llmReady: false,
@@ -1945,8 +1947,8 @@
     const emptyBadge = $("empty-ai-badge");
     const emptyBtn = $("empty-btn-open-ai");
     if (emptyBadge) {
-      emptyBadge.className = "paper-pill ok";
-      emptyBadge.textContent = (isReady || hasVoice) ? "Active · 100% Offline" : "100% On This PC · IRC § 7216 Safe";
+      emptyBadge.className = "paper-pill " + ((isReady || hasVoice) ? "ok" : "info");
+      emptyBadge.textContent = (isReady || hasVoice) ? "Active · 100% Offline" : "Optional · 100% On This PC";
     }
     if (emptyBtn) {
       emptyBtn.textContent = (isReady || hasVoice) ? "Manage Local Bundle" : "Scan My PC & Get Bundle";
@@ -2024,14 +2026,14 @@
             '<span class="badge-warn">ONLINE (0 MODELS): ' + esc(names) + "</span> " +
             '<span class="hint">Click Setup &amp; Connections above to finish 1-click Offline AI setup.</span>';
           pill.className = "pill pill-ai-cta pill-btn";
-          pill.textContent = "+ Finish AI Setup";
+          pill.textContent = "+ Optional AI";
           renderOnboardingBar("ollama_no_models");
           applyLocalAiAvailability(false);
         }
       } else {
         el.textContent = "No local LLM detected on localhost yet (Exact Math Mode works 100% without an LLM).";
         pill.className = "pill pill-ai-cta pill-btn";
-        pill.textContent = "+ Set Up AI (Local or Claude/Grok)";
+        pill.textContent = "+ Optional AI";
         renderOnboardingBar("offline");
         applyLocalAiAvailability(false);
       }
@@ -2184,12 +2186,50 @@
       }
     });
 
+    function slugifyWorkspaceName(name, yearVal) {
+      let base = String(name || "")
+        .toLowerCase()
+        .replace(/['’]/g, "")
+        .replace(/[^a-z0-9]+/g, "-")
+        .replace(/^-+|-+$/g, "");
+      if (!base) return "";
+      const yr = String(yearVal || "").trim();
+      if (/^\d{4}$/.test(yr) && !base.endsWith("-" + yr) && base !== yr) {
+        base = base.slice(0, 42).replace(/-+$/g, "") + "-" + yr;
+      } else {
+        base = base.slice(0, 48).replace(/-+$/g, "");
+      }
+      return base;
+    }
+
+    function openNewClientModal() {
+      setInlineError("nc-error", "");
+      if (!($("nc-slug") && $("nc-slug").value.trim())) {
+        STATE.ncSlugTouched = false;
+      }
+      openModal("modal-new-client");
+      const nameInp = $("nc-name");
+      if (nameInp) nameInp.focus();
+    }
+
+    const ncNameEl = $("nc-name");
+    const ncYearEl = $("nc-year");
+    const ncSlugEl = $("nc-slug");
+    if (ncSlugEl) {
+      ncSlugEl.addEventListener("input", () => {
+        STATE.ncSlugTouched = ncSlugEl.value.trim().length > 0;
+      });
+    }
+    function syncAutoClientSlug() {
+      if (!ncSlugEl || STATE.ncSlugTouched) return;
+      ncSlugEl.value = slugifyWorkspaceName(ncNameEl ? ncNameEl.value : "", ncYearEl ? ncYearEl.value : "");
+    }
+    if (ncNameEl) ncNameEl.addEventListener("input", syncAutoClientSlug);
+    if (ncYearEl) ncYearEl.addEventListener("input", syncAutoClientSlug);
+
     // New client modal triggers
     ["btn-open-new-client", "btn-firm-new-client", "btn-review-new-client"].forEach((id) => {
-      $(id).addEventListener("click", () => {
-        setInlineError("nc-error", "");
-        openModal("modal-new-client");
-      });
+      $(id).addEventListener("click", openNewClientModal);
     });
 
     // Close modals
@@ -2202,11 +2242,18 @@
       e.preventDefault();
       setInlineError("nc-error", "");
       try {
+        const displayName = $("nc-name").value.trim();
+        const taxYear = parseInt($("nc-year").value, 10);
+        let slugVal = $("nc-slug").value.trim();
+        if (!slugVal) {
+          slugVal = slugifyWorkspaceName(displayName, taxYear);
+          $("nc-slug").value = slugVal;
+        }
         const res = await api("/api/smb/workspaces", {
-          slug: $("nc-slug").value.trim(),
-          display_name: $("nc-name").value.trim(),
+          slug: slugVal,
+          display_name: displayName,
           template: $("nc-template") ? $("nc-template").value : "schedule-c-cash",
-          tax_year: parseInt($("nc-year").value, 10),
+          tax_year: taxYear,
           filing_status: $("nc-status").value,
           industry: $("nc-industry").value.trim(),
           ein_last4: $("nc-ein").value.trim(),
@@ -2215,9 +2262,10 @@
         closeModal("modal-new-client");
         $("form-new-client").reset();
         $("nc-year").value = "2026";
+        STATE.ncSlugTouched = false;
         await loadFirmOverview();
         await selectWorkspace(res.slug);
-        showBanner("Created workspace '" + res.display_name + "' (" + res.slug + ").", "ok");
+        showBanner("Created workspace '" + res.display_name + "'. Drop a bank CSV or PDF below to get started.", "ok");
       } catch (err) {
         setInlineError("nc-error", err.message);
       }
@@ -2310,8 +2358,13 @@
           bank_account_id: baId,
           filename: fileName,
         });
-        const oCents = parseDollarsToCents($("csv-opening").value);
-        const cCents = parseDollarsToCents($("csv-closing").value);
+        const oRaw = $("csv-opening").value.trim();
+        const cRaw = $("csv-closing").value.trim();
+        const oCents = oRaw ? parseDollarsToCents(oRaw) : null;
+        const cCents = cRaw ? parseDollarsToCents(cRaw) : null;
+        if ((oCents == null) !== (cCents == null)) {
+          throw new Error("Enter both Opening and Closing statement balances to verify the $0.00 tie-out, or leave both blank for a quick activity preview.");
+        }
         if (oCents != null) params.set("opening_cents", String(oCents));
         if (cCents != null) params.set("closing_cents", String(cCents));
         if ($("csv-start").value) params.set("period_start", $("csv-start").value);
@@ -2333,15 +2386,19 @@
         if (!resp.ok) throw new Error(res.error || "HTTP " + resp.status);
 
         const tied = Boolean(res.reconciled_tie_out);
+        const hasBalances = res.opening_balance_cents != null && res.closing_balance_cents != null;
+        const tieLabel = tied
+          ? "$0.00 TIED"
+          : (hasBalances ? "Variance " + fmtCents(res.variance_cents) : "Balances not entered yet (activity preview)");
         const pairedCnt = res.transfer_pairing ? Number(res.transfer_pairing.paired_count || 0) : 0;
         const skippedUnsettled = Number(res.skipped_non_posted_rows || 0);
         const fmtTag = res.detected_format ? " · Format: " + res.detected_format : "";
-        banner.className = "banner " + (tied ? "banner-ok" : "banner-warn") + " mt-10";
+        banner.className = "banner " + ((tied || !hasBalances) ? "banner-ok" : "banner-warn") + " mt-10";
         banner.textContent =
           "Imported " + res.rows_inserted + " rows (skipped " + res.cross_batch_duplicates_skipped + " cross-batch dups" +
           (skippedUnsettled ? ", " + skippedUnsettled + " pending/failed/summary" : "") +
           ", " + res.within_batch_repeats + " repeat charges)" + fmtTag + " · Tie-Out: " +
-          (tied ? "$0.00 TIED" : "Variance " + fmtCents(res.variance_cents)) +
+          tieLabel +
           " · Continuity: " + res.continuity_status +
           (pairedCnt ? " · Paired Transfers: " + pairedCnt : "");
         banner.classList.remove("hidden");
@@ -3549,7 +3606,15 @@
     }
     const newClientBtn = $("agent-btn-new-client");
     if (newClientBtn) {
-      newClientBtn.addEventListener("click", () => openModal("modal-new-client"));
+      newClientBtn.addEventListener("click", () => {
+        setInlineError("nc-error", "");
+        if (!($("nc-slug") && $("nc-slug").value.trim())) {
+          STATE.ncSlugTouched = false;
+        }
+        openModal("modal-new-client");
+        const nameInp = $("nc-name");
+        if (nameInp) nameInp.focus();
+      });
     }
     const toggleImpBtn = $("ag-btn-toggle-import");
     const closeImpBtn = $("ag-btn-close-import");
@@ -3561,16 +3626,55 @@
       closeImpBtn.addEventListener("click", () => impCardEl.classList.add("hidden"));
     }
 
-    // Dropzone click & file selection
+    // Dropzone click, keyboard, and drag-and-drop file selection
     const dz = $("ag-dropzone");
     const fi = $("ag-file-input");
+    function setAgentImportFile(fileObj) {
+      STATE.selectedAgentFile = fileObj || null;
+      const lbl = $("ag-file-label");
+      if (lbl) {
+        lbl.textContent = fileObj
+          ? "Selected: " + fileObj.name
+          : "Click or drop a Chase, BofA, Amex, Wells Fargo CSV or PDF";
+      }
+    }
     if (dz && fi) {
       dz.addEventListener("click", () => fi.click());
+      dz.addEventListener("keydown", (e) => {
+        if (e.key === "Enter" || e.key === " ") {
+          e.preventDefault();
+          fi.click();
+        }
+      });
+      dz.addEventListener("dragover", (e) => {
+        e.preventDefault();
+        dz.classList.add("drag-over");
+      });
+      dz.addEventListener("dragleave", () => dz.classList.remove("drag-over"));
+      dz.addEventListener("drop", (e) => {
+        e.preventDefault();
+        dz.classList.remove("drag-over");
+        const dropped = e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files[0];
+        if (dropped) {
+          setAgentImportFile(dropped);
+        }
+      });
       fi.addEventListener("change", () => {
-        const f = fi.files && fi.files[0];
-        $("ag-file-label").textContent = f ? "Selected: " + f.name : "Click or drop a Chase, BofA, Amex, Wells Fargo CSV or PDF";
+        const picked = fi.files && fi.files[0];
+        setAgentImportFile(picked || null);
       });
     }
+    // Prevent stray window file drops outside dropzones from navigating native WebView away from 127.0.0.1
+    window.addEventListener("dragover", (e) => {
+      if (e.dataTransfer && Array.from(e.dataTransfer.types || []).includes("Files")) {
+        e.preventDefault();
+      }
+    });
+    window.addEventListener("drop", (e) => {
+      if (e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files.length > 0) {
+        e.preventDefault();
+      }
+    });
 
     // Inline + Add Bank / Card sub-panel inside Guided View import card
     function suggestNextBankCode(kind) {
@@ -3690,11 +3794,11 @@
       impForm.addEventListener("submit", async (e) => {
         e.preventDefault();
         if (!STATE.activeSlug) return;
-        const f = fi && fi.files && fi.files[0];
+        const f = STATE.selectedAgentFile || (fi && fi.files && fi.files[0]);
         const resBox = $("ag-import-result");
         if (!f) {
           resBox.className = "mt-10 banner banner-err";
-          resBox.textContent = "Please choose a CSV or digital PDF statement file first.";
+          resBox.textContent = "Please choose or drop a CSV or digital PDF statement file first.";
           return;
         }
         let baId = $("ag-bank-account").value;
@@ -3703,8 +3807,13 @@
         const isPdf = f.name.toLowerCase().endsWith(".pdf");
 
         resBox.className = "mt-10 banner banner-info";
-        resBox.textContent = "Importing and verifying exact integer-cent tie-out...";
+        resBox.textContent = "Importing statement on this PC...";
         try {
+          const oCents = opening ? parseDollarsToCents(opening) : null;
+          const cCents = closing ? parseDollarsToCents(closing) : null;
+          if ((oCents == null) !== (cCents == null)) {
+            throw new Error("Enter both Opening and Closing statement balances to verify the $0.00 tie-out, or leave both blank for a quick activity preview.");
+          }
           if (baId === "__auto_checking__") {
             const createdAcct = await api("/api/smb/bank-accounts", {
               slug: STATE.activeSlug,
@@ -3717,8 +3826,6 @@
             baId = String(createdAcct.id);
           }
           const qs = new URLSearchParams({ slug: STATE.activeSlug, bank_account_id: baId, filename: f.name });
-          const oCents = opening ? parseDollarsToCents(opening) : null;
-          const cCents = closing ? parseDollarsToCents(closing) : null;
           if (oCents != null) qs.set("opening_cents", String(oCents));
           if (cCents != null) qs.set("closing_cents", String(cCents));
 
@@ -3733,9 +3840,16 @@
           });
           const data = await resp.json();
           if (!resp.ok) throw new Error(data.error || ("HTTP " + resp.status));
-          const tied = data.reconciled_tie_out ? "$0.00 TIED" : ("Variance: " + fmtCents(data.variance_cents));
-          resBox.className = "mt-10 banner " + (data.reconciled_tie_out ? "banner-ok" : "banner-warn");
-          resBox.textContent = "Imported " + data.rows_inserted + " transactions · Tie-Out: " + tied + " · Continuity: " + (data.continuity_status || "ok");
+          const hasBalances = data.opening_balance_cents != null && data.closing_balance_cents != null;
+          const tiedLabel = data.reconciled_tie_out
+            ? "$0.00 TIED"
+            : (hasBalances
+              ? ("Variance: " + fmtCents(data.variance_cents))
+              : "Balances not entered yet (activity preview — add statement balances anytime to lock $0.00 tie-out)");
+          resBox.className = "mt-10 banner " + ((data.reconciled_tie_out || !hasBalances) ? "banner-ok" : "banner-warn");
+          resBox.textContent = "Imported " + data.rows_inserted + " transactions · Tie-Out: " + tiedLabel + " · Continuity: " + (data.continuity_status || "ok");
+          if (fi) fi.value = "";
+          setAgentImportFile(null);
           await selectWorkspace(STATE.activeSlug);
         } catch (err) {
           resBox.className = "mt-10 banner banner-err";
@@ -3991,7 +4105,14 @@
       if (aiCard) {
         aiCard.classList.toggle("setup-card-highlight", mode === true || mode === "local");
       }
+      const supDetails = $("setup-support-details");
+      if (supDetails && mode === "support") {
+        supDetails.open = true;
+      }
       await loadSetupDoctor();
+      if (supDetails && mode === "support" && typeof supDetails.scrollIntoView === "function") {
+        supDetails.scrollIntoView({ behavior: "smooth", block: "nearest" });
+      }
     }
     const btnOpenSetup = $("btn-open-setup");
     if (btnOpenSetup) {
@@ -4002,6 +4123,9 @@
     });
     document.querySelectorAll("[data-open-cloud-ai]").forEach((btn) => {
       btn.addEventListener("click", () => openSetupModal("cloud"));
+    });
+    document.querySelectorAll("[data-open-support]").forEach((btn) => {
+      btn.addEventListener("click", () => openSetupModal("support"));
     });
     document.querySelectorAll("[data-setup-mode]").forEach((tab) => {
       tab.addEventListener("click", () => switchSetupModeTab(tab.getAttribute("data-setup-mode") || "local"));
@@ -4066,15 +4190,36 @@
       btnVoiceRemove.addEventListener("click", () => removeLocalVoice());
     }
     bindVoiceDraftControls();
+    function showSupportResult(kind, msg) {
+      const el = $("setup-support-result");
+      if (!el) {
+        showSetupResult(kind, msg);
+        return;
+      }
+      el.className = "mt-10 banner " + (kind === "info" ? "banner-info" : "banner-ok");
+      el.textContent = msg;
+      el.classList.remove("hidden");
+    }
     const btnCopyDiag = $("btn-setup-copy-diag");
     if (btnCopyDiag) {
       btnCopyDiag.addEventListener("click", async () => {
         const txt = STATE.lastSupportReport || "";
         if (!txt) return;
         if (await copyTextToClipboard(txt)) {
-          showSetupResult("ok", "Copied redacted support diagnostics to clipboard (no client names or username included).");
+          showSupportResult("ok", "Copied redacted support diagnostics to clipboard (zero client names, file paths, or financial numbers).");
         } else {
-          showSetupResult("info", txt);
+          showSupportResult("info", txt);
+        }
+      });
+    }
+    const btnCopyFeedbackUrl = $("btn-setup-copy-feedback-url");
+    if (btnCopyFeedbackUrl) {
+      btnCopyFeedbackUrl.addEventListener("click", async () => {
+        const url = "https://github.com/mozap01/localcpa/issues";
+        if (await copyTextToClipboard(url)) {
+          showSupportResult("ok", "Copied " + url + " — paste into your browser to report a CSV format or issue.");
+        } else {
+          showSupportResult("info", "Open in your browser: " + url);
         }
       });
     }
