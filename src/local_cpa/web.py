@@ -2518,6 +2518,35 @@ def create_server(
                             data_dir=ddir,
                         )
                     )
+                elif p == "/api/smb/classify/stream":
+                    slug = _require_slug_from_body(body)
+                    max_g = _parse_int_strict(body.get("max_groups", 100), "max_groups")
+                    self.send_response(HTTPStatus.OK)
+                    self.send_header("Content-Type", "application/x-ndjson; charset=utf-8")
+                    self.send_header("X-Content-Type-Options", "nosniff")
+                    self.send_header("Cache-Control", "no-store")
+                    self.end_headers()
+
+                    def _write_cls_ndjson(ev: Dict[str, Any]) -> None:
+                        try:
+                            self.wfile.write((json.dumps(ev) + "\n").encode("utf-8"))
+                            self.wfile.flush()
+                        except BrokenPipeError:
+                            pass
+
+                    try:
+                        cls_res = classify_uncovered_payees(
+                            slug,
+                            base_url=str(body.get("base_url", "http://127.0.0.1:11434/v1")),
+                            model=str(body.get("model", "qwen3:8b")),
+                            max_groups=max_g,
+                            allow_private_lan=to_bool(body.get("allow_private_lan", False)),
+                            data_dir=ddir,
+                            on_progress=_write_cls_ndjson,
+                        )
+                        _write_cls_ndjson({"type": "done", "result": cls_res})
+                    except Exception as exc:
+                        _write_cls_ndjson({"type": "error", "error": str(exc)})
                 elif p == "/api/smb/packet":
                     slug = _require_slug_from_body(body)
                     ty = _parse_int_strict(body.get("tax_year", 2026), "tax_year")

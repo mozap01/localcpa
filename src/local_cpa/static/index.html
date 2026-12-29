@@ -1369,20 +1369,22 @@ Once connected, confirm you see LocalCPA tools (like smb_list_workspaces) and te
         </div>
         <div id="setup-action-result" class="mt-10 hidden"></div>
       </div>
-      <div class="card mb-10">
-        <h3>1-Click Connect Claude Desktop App</h3>
-        <p class="hint">If you have the installed <strong>Claude Desktop app</strong> (not <code>claude.ai</code> in Chrome), LocalCPA can write its connector config automatically:</p>
-        <div id="setup-claude-status" class="hint mb-10"></div>
-        <label class="inline-check mb-10">
-          <input id="setup-ack-cloud" type="checkbox" />
-          I understand Claude / Grok / Gemini sends chat &amp; tool outputs to the AI provider's cloud (great for the Apex Plumbing Demo, your own books, or policy/IRC § 7216-authorized work).
-        </label>
-        <div class="btn-row">
-          <button type="button" class="btn btn-sec" id="btn-setup-connect-claude">Connect Claude Desktop</button>
-          <button type="button" class="btn btn-sec" id="btn-setup-refresh">Re-Check</button>
+      <details id="setup-claude-desktop-details" class="card mb-10">
+        <summary><strong>Using the Claude Desktop App (GUI)?</strong> — 1-Click Auto-Connect</summary>
+        <div class="mt-10">
+          <p class="hint">Claude Desktop (the installed Mac/Windows app, not <code>claude.ai</code> in Chrome) cannot edit its own connector file, so LocalCPA can write it automatically:</p>
+          <div id="setup-claude-status" class="hint mb-10"></div>
+          <label class="inline-check mb-10">
+            <input id="setup-ack-cloud" type="checkbox" />
+            I understand Claude / Grok / Gemini sends chat &amp; tool outputs to the AI provider's cloud (great for the Apex Plumbing Demo, your own books, or policy/IRC § 7216-authorized work).
+          </label>
+          <div class="btn-row">
+            <button type="button" class="btn btn-sec" id="btn-setup-connect-claude">Connect Claude Desktop</button>
+            <button type="button" class="btn btn-sec" id="btn-setup-refresh">Re-Check</button>
+          </div>
+          <details class="mt-10"><summary>Advanced: Claude Code (terminal users / IT only)</summary><div class="btn-row mt-10"><button type="button" class="btn btn-sec" id="btn-setup-claude-sandbox">Create Safe Claude Code Sandbox</button></div></details>
         </div>
-        <details class="mt-10"><summary>Advanced: Claude Code (terminal users / IT only)</summary><div class="btn-row mt-10"><button type="button" class="btn btn-sec" id="btn-setup-claude-sandbox">Create Safe Claude Code Sandbox</button></div></details>
-      </div>
+      </details>
     </div>
 
     <details class="mt-10" id="setup-support-details">

@@ -3985,7 +3985,60 @@
       });
     }
 
-    // Run Local AI Classifier button in Agent pane
+    // Run Local AI Classifier button in Agent pane (with live NDJSON progress bar & elapsed timer)
+    async function streamSmbClassify(payload, onProgress) {
+      const resp = await fetch("/api/smb/classify/stream", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "X-LocalCPA-Token": SESSION_TOKEN,
+        },
+        body: JSON.stringify(payload),
+      });
+      if (!resp.ok) {
+        let msg = "HTTP " + resp.status;
+        try {
+          const j = await resp.json();
+          if (j && j.error) msg = j.error;
+        } catch (_e) {}
+        throw new Error(msg);
+      }
+      if (!resp.body || !resp.body.getReader) {
+        return await api("/api/smb/classify", payload);
+      }
+      const reader = resp.body.getReader();
+      const decoder = new TextDecoder();
+      let buf = "";
+      let finalResult = null;
+      while (true) {
+        const chunk = await reader.read();
+        if (chunk.done) break;
+        buf += decoder.decode(chunk.value, { stream: true });
+        let nl = buf.indexOf("\n");
+        while (nl !== -1) {
+          const line = buf.slice(0, nl).trim();
+          buf = buf.slice(nl + 1);
+          if (line) {
+            const ev = JSON.parse(line);
+            if (ev.type === "error") {
+              throw new Error(ev.error || "Local AI classifier failed.");
+            } else if (ev.type === "done") {
+              finalResult = ev.result || {};
+            } else if (onProgress) {
+              onProgress(ev);
+            }
+          }
+          nl = buf.indexOf("\n");
+        }
+      }
+      if (buf.trim()) {
+        const ev = JSON.parse(buf.trim());
+        if (ev.type === "error") throw new Error(ev.error || "Local AI classifier failed.");
+        if (ev.type === "done") finalResult = ev.result || {};
+      }
+      return finalResult || {};
+    }
+
     const aiClsBtn = $("ag-btn-ai-classify");
     if (aiClsBtn) {
       aiClsBtn.addEventListener("click", async () => {
@@ -3993,23 +4046,65 @@
         const banner = $("ag-decision-banner");
         const orig = aiClsBtn.textContent;
         aiClsBtn.disabled = true;
-        aiClsBtn.textContent = "Classifying...";
-        banner.className = "banner banner-info mb-10";
-        banner.textContent = "Running local AI classifier on uncovered payees (127.0.0.1)...";
+        const t0 = Date.now();
+        let totalGroups = 0;
+        let doneGroups = 0;
+        let curIndex = 0;
+        let curPayee = "";
+
+        const renderClassifyProgress = () => {
+          const sec = Math.floor((Date.now() - t0) / 1000);
+          aiClsBtn.textContent = totalGroups > 0
+            ? "Classifying (" + doneGroups + "/" + totalGroups + ")..."
+            : "Classifying (" + sec + "s)...";
+          banner.className = "banner banner-info mb-10";
+          const pct = totalGroups > 0
+            ? Math.max(4, Math.min(99, Math.round(((doneGroups + (curIndex > doneGroups ? 0.35 : 0)) / totalGroups) * 100)))
+            : 0;
+          const label = totalGroups > 0 && curPayee
+            ? "Checking payee " + Math.min(curIndex, totalGroups) + " of " + totalGroups + ": " + curPayee + " (" + sec + "s)..."
+            : "Starting private local AI on uncovered payees (" + sec + "s)...";
+          banner.innerHTML =
+            "<div>" + esc(label) + "</div>" +
+            '<progress class="setup-progress mt-10" max="100"' + (totalGroups > 0 ? ' value="' + pct + '"' : "") + "></progress>";
+        };
+
+        renderClassifyProgress();
+        const tickId = setInterval(renderClassifyProgress, 500);
         try {
-          const res = await api("/api/smb/classify", {
-            slug: STATE.activeSlug,
-            base_url: ($("classify-llm-url").value || $("llm-url").value).trim(),
-            model: ($("classify-llm-model").value || $("llm-model").value).trim(),
-            allow_private_lan: $("classify-allow-lan").checked,
-          });
+          const res = await streamSmbClassify(
+            {
+              slug: STATE.activeSlug,
+              base_url: ($("classify-llm-url").value || $("llm-url").value).trim(),
+              model: ($("classify-llm-model").value || $("llm-model").value).trim(),
+              allow_private_lan: $("classify-allow-lan").checked,
+            },
+            (ev) => {
+              if (ev.type === "start") {
+                totalGroups = Number(ev.total_groups || 0);
+              } else if (ev.type === "group_start") {
+                totalGroups = Number(ev.total_groups || totalGroups);
+                curIndex = Number(ev.index || curIndex);
+                curPayee = String(ev.payee || "");
+              } else if (ev.type === "group_done") {
+                totalGroups = Number(ev.total_groups || totalGroups);
+                doneGroups = Number(ev.index || doneGroups);
+              }
+              renderClassifyProgress();
+            }
+          );
+          const totalSec = ((Date.now() - t0) / 1000).toFixed(1);
           banner.className = "banner banner-ok mb-10";
-          banner.textContent = "Local AI suggested categories for " + (res.groups_processed || 0) + " payee group(s) (" + (res.rows_updated || 0) + " rows) — review and approve below.";
+          banner.textContent =
+            "Local AI suggested categories for " + (res.groups_processed || 0) +
+            " payee group(s) (" + (res.rows_updated || 0) + " rows) in " + totalSec +
+            "s — review and approve below.";
           await selectWorkspace(STATE.activeSlug);
         } catch (err) {
           banner.className = "banner banner-err mb-10";
           banner.textContent = "Local AI classifier error: " + err.message;
         } finally {
+          clearInterval(tickId);
           aiClsBtn.disabled = false;
           aiClsBtn.textContent = orig;
         }
@@ -4396,6 +4491,10 @@
         (doc.windows_ntfs_notice ? '<p class="hint mt-10">' + esc(doc.windows_ntfs_notice) + "</p>" : "");
 
       const cd = doc.claude_desktop || {};
+      const cdDetails = $("setup-claude-desktop-details");
+      if (cdDetails) {
+        cdDetails.open = Boolean(cd.installed);
+      }
       if (claudeEl) {
         const msixTag = cd.msix_detected ? " [Windows Store / MSIX detected]" : "";
         const conflictNote = cd.conflict_detected

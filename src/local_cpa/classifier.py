@@ -29,7 +29,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Sequence, Tuple, Union
+from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple, Union
 
 from .ledger import _safe_rollback, _utc_now_iso
 from .net_guard import (
@@ -974,6 +974,7 @@ def classify_uncovered_payees(
     allow_private_lan: bool = False,
     timeout_s: float = 45.0,
     data_dir: Optional[Path] = None,
+    on_progress: Optional[Callable[[Dict[str, Any]], None]] = None,
 ) -> Dict[str, Any]:
     """
     Classify uncovered payee groups (`status == 'needs_review'`, `suggestion_source == 'none'`,
@@ -1025,13 +1026,24 @@ def classify_uncovered_payees(
             groups.setdefault(gkey, []).append(dict(r))
 
         selected_items = list(groups.items())[:max_groups]
+        total_groups = len(selected_items)
         results: List[Dict[str, Any]] = []
         cache_hits = 0
         network_calls = 0
         rows_updated = 0
         unsure_groups = 0
 
-        for gkey, group_rows in selected_items:
+        def _emit(ev: Dict[str, Any]) -> None:
+            if on_progress is not None:
+                try:
+                    on_progress(ev)
+                except Exception:
+                    pass
+
+        _emit({"type": "start", "total_groups": total_groups, "model": model_clean})
+
+        for idx, (gkey, group_rows) in enumerate(selected_items, start=1):
+            _emit({"type": "group_start", "index": idx, "total_groups": total_groups, "payee": gkey})
             sample_rows = [
                 {
                     "txn_date": r["txn_date"],
@@ -1246,6 +1258,16 @@ def classify_uncovered_payees(
                     "input_hash": input_hash,
                     "cached": was_cached,
                     "row_count": group_updated_count,
+                }
+            )
+            _emit(
+                {
+                    "type": "group_done",
+                    "index": idx,
+                    "total_groups": total_groups,
+                    "payee": gkey,
+                    "choice": choice,
+                    "cached": was_cached,
                 }
             )
 
