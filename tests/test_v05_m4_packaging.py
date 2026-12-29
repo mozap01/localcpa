@@ -26,9 +26,11 @@ class TestPackagingAndReleasePrep(unittest.TestCase):
         mac_script = ROOT / "packaging" / "build_macos.sh"
         mac_entitlements = ROOT / "packaging" / "entitlements.plist"
         win_script = ROOT / "packaging" / "build_windows.ps1"
+        win_iss = ROOT / "packaging" / "localcpa_windows.iss"
+        release_wf = ROOT / ".github" / "workflows" / "release-desktop.yml"
         doc_path = ROOT / "docs" / "release-packaging.md"
 
-        for p in (spec_path, launcher_path, mac_script, mac_entitlements, win_script, doc_path):
+        for p in (spec_path, launcher_path, mac_script, mac_entitlements, win_script, win_iss, release_wf, doc_path):
             self.assertTrue(p.is_file(), f"Missing packaging artifact: {p}")
 
         entitlements_txt = mac_entitlements.read_text(encoding="utf-8")
@@ -41,6 +43,38 @@ class TestPackagingAndReleasePrep(unittest.TestCase):
         self.assertIn("xcrun notarytool submit", mac_script_txt)
         self.assertIn("xcrun stapler staple", mac_script_txt)
         self.assertIn("hdiutil create", mac_script_txt)
+
+        win_script_txt = win_script.read_text(encoding="utf-8")
+        self.assertIn("SKIP_INNO_SETUP", win_script_txt)
+        self.assertIn("INNO_ONLY", win_script_txt)
+        self.assertIn("REQUIRE_INNO_SETUP", win_script_txt)
+        self.assertIn("WINDOWS_SIGN_CERT", win_script_txt)
+
+        win_iss_txt = win_iss.read_text(encoding="utf-8")
+        self.assertIn(f'#define AppVersion "{__version__}"', win_iss_txt)
+
+        wf_txt = release_wf.read_text(encoding="utf-8")
+        for token in (
+            "id-token: write",
+            "azure/login@v2",
+            "azure/artifact-signing-action@v2",
+            "signing-account-name:",
+            "certificate-profile-name:",
+            "AZURE_SIGNING_ENDPOINT",
+            "AZURE_SIGNING_ACCOUNT",
+            "AZURE_CERT_PROFILE",
+            "SKIP_INNO_SETUP",
+            "INNO_ONLY",
+            "Get-AuthenticodeSignature",
+            "TimeStamperCertificate",
+            "windows-signing",
+            '$env:EVENT_NAME -ne "pull_request"',
+            "enabled=false",
+            "steps.azure_sign.outputs.enabled == 'true'",
+        ):
+            self.assertIn(token, wf_txt, f"release-desktop.yml missing Azure signing token {token!r}")
+        self.assertEqual(wf_txt.count("azure/artifact-signing-action@v2"), 2)
+        self.assertEqual(wf_txt.count("files-folder-recurse: false"), 2)
 
         spec_txt = spec_path.read_text(encoding="utf-8")
         self.assertIn("local_cpa/static", spec_txt)

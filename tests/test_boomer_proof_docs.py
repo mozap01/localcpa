@@ -340,9 +340,22 @@ class TestEightFileVersionSync(unittest.TestCase):
 
         self.assertIn(__version__, _read("tests/test_v03_m1_foundation.py"))
         self.assertIn(__version__, _read("tests/test_v05_m4_packaging.py"))
-        self.assertIn(f"v{__version__}", _read("site/download/index.html"))
-        self.assertIn(f"LocalCPA-Setup-{__version__}-win64.exe", _read("site/download/index.html"))
-        self.assertIn(f"LocalCPA-Setup-{__version__}-win64.exe", _read("site/_redirects"))
+
+        download_html = _read("site/download/index.html")
+        redirects = _read("site/_redirects")
+        self.assertIn(f"v{__version__}", download_html)
+        self.assertIn(f'"softwareVersion": "{__version__}"', download_html)
+        release_assets = (
+            f"LocalCPA-Setup-{__version__}-win64.exe",
+            f"LocalCPA-{__version__}-macos-arm64.dmg",
+            f"LocalCPA-{__version__}-macos-x86_64.dmg",
+            f"LocalCPA-{__version__}-win64-portable.zip",
+            "SHA256SUMS.txt",
+        )
+        for asset in release_assets:
+            versioned_url = f"releases/download/v{__version__}/{asset}"
+            self.assertIn(versioned_url, download_html, f"site/download/index.html missing {versioned_url}")
+            self.assertIn(versioned_url, redirects, f"site/_redirects missing {versioned_url}")
 
 
 class TestOnboardingWording(unittest.TestCase):

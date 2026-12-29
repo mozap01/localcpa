@@ -11,29 +11,49 @@ $AppVersion = (& $PythonBin -c "import sys; sys.path.insert(0, 'src'); import lo
 if ($LASTEXITCODE -ne 0 -or -not $AppVersion) {
     throw "Failed to read local_cpa.__version__."
 }
-Write-Host "Building LocalCPA v$AppVersion for Windows..."
-
-& $PythonBin -m PyInstaller --clean --noconfirm packaging/local_cpa.spec
-if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+$SkipInno = ($env:SKIP_INNO_SETUP -eq "1")
+$InnoOnly = ($env:INNO_ONLY -eq "1")
+if ($SkipInno -and $InnoOnly) {
+    throw "Cannot set both SKIP_INNO_SETUP=1 and INNO_ONLY=1."
+}
 
 $GuiExe = Join-Path $RootDir "dist\LocalCPA\LocalCPA.exe"
 $McpExe = Join-Path $RootDir "dist\LocalCPA\LocalCPA-mcp.exe"
-if (-not (Test-Path $GuiExe) -or -not (Test-Path $McpExe)) {
-    throw "Expected both $GuiExe and $McpExe after PyInstaller build."
-}
-Write-Host "Built $GuiExe and $McpExe"
 
-# Smoke-test loopback startup and MCP CLI without opening a browser
-& $McpExe --check-only
-if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-& $McpExe 1099b --help | Out-Null
-if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+if (-not $InnoOnly) {
+    Write-Host "Building LocalCPA v$AppVersion for Windows..."
 
-if ($env:WINDOWS_SIGN_CERT) {
-    foreach ($Bin in @($GuiExe, $McpExe)) {
-        signtool sign /fd SHA256 /tr http://timestamp.digicert.com /td SHA256 `
-            /f $env:WINDOWS_SIGN_CERT /p $env:WINDOWS_SIGN_PASSWORD $Bin
-        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+    & $PythonBin -m PyInstaller --clean --noconfirm packaging/local_cpa.spec
+    if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+    if (-not (Test-Path $GuiExe) -or -not (Test-Path $McpExe)) {
+        throw "Expected both $GuiExe and $McpExe after PyInstaller build."
+    }
+    Write-Host "Built $GuiExe and $McpExe"
+
+    # Smoke-test loopback startup and MCP CLI without opening a browser
+    & $McpExe --check-only
+    if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+    & $McpExe 1099b --help | Out-Null
+    if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+    if ($env:WINDOWS_SIGN_CERT) {
+        foreach ($Bin in @($GuiExe, $McpExe)) {
+            signtool sign /fd SHA256 /tr http://timestamp.digicert.com /td SHA256 `
+                /f $env:WINDOWS_SIGN_CERT /p $env:WINDOWS_SIGN_PASSWORD $Bin
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+        }
+    }
+
+    if ($SkipInno) {
+        Write-Host "SKIP_INNO_SETUP=1 set; skipping Inno Setup installer build."
+        Get-FileHash -Algorithm SHA256 $GuiExe, $McpExe
+        exit 0
+    }
+} else {
+    Write-Host "INNO_ONLY=1 set; packaging existing LocalCPA v$AppVersion bundle..."
+    if (-not (Test-Path $GuiExe) -or -not (Test-Path $McpExe)) {
+        throw "INNO_ONLY=1 requires existing $GuiExe and $McpExe in dist\LocalCPA\."
     }
 }
 
@@ -68,8 +88,8 @@ if ($IsccPath) {
         if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
     }
     Get-FileHash -Algorithm SHA256 $SetupExe
-} elseif ($env:REQUIRE_INNO_SETUP -eq "1") {
-    throw "REQUIRE_INNO_SETUP=1 was set, but Inno Setup (ISCC.exe) was not found!"
+} elseif ($InnoOnly -or $env:REQUIRE_INNO_SETUP -eq "1") {
+    throw "Inno Setup (ISCC.exe) was not found (required when INNO_ONLY=1 or REQUIRE_INNO_SETUP=1)!"
 } else {
     Write-Warning "Inno Setup (ISCC.exe) not found; skipping Windows installer build."
 }

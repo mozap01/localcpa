@@ -103,6 +103,35 @@ if (-not (Test-Path $DesktopLnk) -or -not (Test-Path $StartMenuLnk)) {
     throw "Expected Desktop and Start Menu shortcuts were not created!"
 }
 
+# Authenticode signature verification: allow all-NotSigned (unsigned build) or all-Valid+timestamped; fail loudly on broken/half-signed/untimestamped binaries
+$sigEntries = @(
+    @{ Name = "installer"; Path = $InstallerPath; Sig = (Get-AuthenticodeSignature -FilePath $InstallerPath) },
+    @{ Name = "LocalCPA.exe"; Path = $GuiExe; Sig = (Get-AuthenticodeSignature -FilePath $GuiExe) },
+    @{ Name = "LocalCPA-mcp.exe"; Path = $McpExe; Sig = (Get-AuthenticodeSignature -FilePath $McpExe) }
+)
+$sigSummary = ($sigEntries | ForEach-Object { "$($_.Name)=$($_.Sig.Status)" }) -join " "
+$badSigs = @($sigEntries | Where-Object { $_.Sig.Status -notin @("Valid", "NotSigned") })
+if ($badSigs.Count -gt 0) {
+    $details = ($badSigs | ForEach-Object { "$($_.Name)=$($_.Sig.Status) ($($_.Sig.StatusMessage))" }) -join "; "
+    throw "Broken Authenticode signature detected: $details"
+}
+$validSigs = @($sigEntries | Where-Object { $_.Sig.Status -eq "Valid" })
+if ($validSigs.Count -eq 0) {
+    Write-Host "[INFO]    Authenticode -> $sigSummary (unsigned build)"
+} elseif ($validSigs.Count -ne $sigEntries.Count) {
+    throw "Half-signed Windows desktop build detected: $sigSummary"
+} else {
+    $missingTs = @($validSigs | Where-Object { -not $_.Sig.TimeStamperCertificate })
+    if ($missingTs.Count -gt 0) {
+        $names = ($missingTs | ForEach-Object { $_.Name }) -join ", "
+        throw "Missing RFC 3161 TimeStamperCertificate on signed binary(ies): $names"
+    }
+    Write-Host "[PASS]    Authenticode -> $sigSummary (all Valid + RFC 3161 timestamped)"
+    if ($validSigs[0].Sig.SignerCertificate) {
+        Write-Host "          Signer=$($validSigs[0].Sig.SignerCertificate.Subject)"
+    }
+}
+
 # 2. --check-only (and optional [window=native] enforcement for v0.5.6+)
 $chk = (& $McpExe --check-only) -join "`n"
 if ($LASTEXITCODE -ne 0) { throw "LocalCPA-mcp.exe --check-only failed (exit=$LASTEXITCODE): $chk" }
@@ -148,8 +177,8 @@ $lines = $stdout -split "`r?`n" | Where-Object { $_.Trim() -ne "" }
 if ($lines.Count -lt 2) { throw "Expected 2 JSON-RPC frames on stdout, got $($lines.Count)" }
 $toolsResp = $lines[1] | ConvertFrom-Json
 $toolNames = @($toolsResp.result.tools | ForEach-Object { $_.name })
-if ($p.ExitCode -ne 0 -or $toolNames.Count -lt 70 -or ($toolNames -notcontains "split_1099b_statement")) {
-    throw "MCP JSON-RPC check failed (exit=$($p.ExitCode), tools=$($toolNames.Count))"
+if ($p.ExitCode -ne 0 -or $toolNames.Count -ne 73 -or ($toolNames -notcontains "split_1099b_statement") -or ($toolNames -notcontains "smb_import_feed") -or ($toolNames -notcontains "smb_audit_prior_books")) {
+    throw "MCP JSON-RPC check failed (exit=$($p.ExitCode), tools=$($toolNames.Count), expected=73)"
 }
 Write-Host "[PASS] 4. UTF-8 MCP JSON-RPC -> tools=$($toolNames.Count) stderr=$($stderr.Trim())"
 

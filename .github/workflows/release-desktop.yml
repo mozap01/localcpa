@@ -81,6 +81,10 @@ jobs:
     name: Windows x64 Installer (PyInstaller + Inno Setup)
     needs: verify
     runs-on: windows-latest
+    environment: ${{ github.event_name != 'pull_request' && 'windows-signing' || '' }}
+    permissions:
+      id-token: write
+      contents: read
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -107,14 +111,131 @@ jobs:
             python -m pip install "pdfplumber>=0.11.0"
           }
 
-      - name: Build dual-EXE bundle and Inno Setup installer
+      - name: Check Azure Artifact Signing configuration
+        id: azure_sign
+        shell: pwsh
+        env:
+          AZURE_CLIENT_ID: ${{ secrets.AZURE_CLIENT_ID }}
+          AZURE_TENANT_ID: ${{ secrets.AZURE_TENANT_ID }}
+          AZURE_SUBSCRIPTION_ID: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+          AZURE_SIGNING_ENDPOINT: ${{ secrets.AZURE_SIGNING_ENDPOINT }}
+          AZURE_SIGNING_ACCOUNT: ${{ secrets.AZURE_SIGNING_ACCOUNT }}
+          AZURE_CERT_PROFILE: ${{ secrets.AZURE_CERT_PROFILE }}
+          EVENT_NAME: ${{ github.event_name }}
+        run: |
+          $configured = (
+            $env:EVENT_NAME -ne "pull_request" -and
+            -not [string]::IsNullOrWhiteSpace($env:AZURE_CLIENT_ID) -and
+            -not [string]::IsNullOrWhiteSpace($env:AZURE_TENANT_ID) -and
+            -not [string]::IsNullOrWhiteSpace($env:AZURE_SUBSCRIPTION_ID) -and
+            -not [string]::IsNullOrWhiteSpace($env:AZURE_SIGNING_ENDPOINT) -and
+            -not [string]::IsNullOrWhiteSpace($env:AZURE_SIGNING_ACCOUNT) -and
+            -not [string]::IsNullOrWhiteSpace($env:AZURE_CERT_PROFILE)
+          )
+          if ($configured) {
+            Write-Host "Azure Artifact Signing secrets configured — enabling two-pass Authenticode signing."
+            "enabled=true" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+          } else {
+            Write-Host "Azure Artifact Signing secrets not configured (or pull_request event) — building unsigned Windows installer."
+            "enabled=false" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+          }
+
+      - name: Build dual-EXE bundle (PyInstaller)
         shell: pwsh
         run: |
           $env:LOCAL_CPA_NO_BROWSER = "1"
+          $env:SKIP_INNO_SETUP = "1"
+          .\packaging\build_windows.ps1
+
+      - name: Azure OIDC login for Artifact Signing
+        if: steps.azure_sign.outputs.enabled == 'true'
+        uses: azure/login@v2
+        with:
+          client-id: ${{ secrets.AZURE_CLIENT_ID }}
+          tenant-id: ${{ secrets.AZURE_TENANT_ID }}
+          subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+
+      - name: Sign inner Windows executables (Pass 1 — Azure Artifact Signing)
+        if: steps.azure_sign.outputs.enabled == 'true'
+        uses: azure/artifact-signing-action@v2
+        with:
+          endpoint: ${{ secrets.AZURE_SIGNING_ENDPOINT }}
+          signing-account-name: ${{ secrets.AZURE_SIGNING_ACCOUNT }}
+          certificate-profile-name: ${{ secrets.AZURE_CERT_PROFILE }}
+          files-folder: ${{ github.workspace }}\dist\LocalCPA
+          files-folder-filter: exe
+          files-folder-recurse: false
+          file-digest: SHA256
+          timestamp-rfc3161: http://timestamp.acs.microsoft.com
+          timestamp-digest: SHA256
+          exclude-environment-credential: true
+          exclude-workload-identity-credential: true
+          exclude-managed-identity-credential: true
+          exclude-shared-token-cache-credential: true
+          exclude-visual-studio-credential: true
+          exclude-visual-studio-code-credential: true
+          exclude-azure-cli-credential: false
+          exclude-azure-powershell-credential: true
+          exclude-azure-developer-cli-credential: true
+          exclude-interactive-browser-credential: true
+
+      - name: Build Inno Setup installer
+        shell: pwsh
+        run: |
+          $env:INNO_ONLY = "1"
           $env:REQUIRE_INNO_SETUP = "1"
           .\packaging\build_windows.ps1
           if (-not (Test-Path ".\dist\LocalCPA-Setup-*-win64.exe")) {
             throw "Windows Inno Setup installer was not produced!"
+          }
+
+      - name: Sign Windows Inno Setup installer (Pass 2 — Azure Artifact Signing)
+        if: steps.azure_sign.outputs.enabled == 'true'
+        uses: azure/artifact-signing-action@v2
+        with:
+          endpoint: ${{ secrets.AZURE_SIGNING_ENDPOINT }}
+          signing-account-name: ${{ secrets.AZURE_SIGNING_ACCOUNT }}
+          certificate-profile-name: ${{ secrets.AZURE_CERT_PROFILE }}
+          files-folder: ${{ github.workspace }}\dist
+          files-folder-filter: exe
+          files-folder-recurse: false
+          file-digest: SHA256
+          timestamp-rfc3161: http://timestamp.acs.microsoft.com
+          timestamp-digest: SHA256
+          exclude-environment-credential: true
+          exclude-workload-identity-credential: true
+          exclude-managed-identity-credential: true
+          exclude-shared-token-cache-credential: true
+          exclude-visual-studio-credential: true
+          exclude-visual-studio-code-credential: true
+          exclude-azure-cli-credential: false
+          exclude-azure-powershell-credential: true
+          exclude-azure-developer-cli-credential: true
+          exclude-interactive-browser-credential: true
+
+      - name: Verify Authenticode signatures
+        if: steps.azure_sign.outputs.enabled == 'true'
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $setupExes = @(Get-ChildItem ".\dist\LocalCPA-Setup-*-win64.exe" | Select-Object -ExpandProperty FullName)
+          if ($setupExes.Count -ne 1) {
+            throw "Expected exactly 1 setup installer in .\dist\, found $($setupExes.Count)"
+          }
+          $targets = @(
+            (Resolve-Path ".\dist\LocalCPA\LocalCPA.exe").Path,
+            (Resolve-Path ".\dist\LocalCPA\LocalCPA-mcp.exe").Path,
+            $setupExes[0]
+          )
+          foreach ($f in $targets) {
+            $sig = Get-AuthenticodeSignature -FilePath $f
+            Write-Host "$f -> Status=$($sig.Status) Subject=$($sig.SignerCertificate.Subject) TimeStamper=$($sig.TimeStamperCertificate.Subject)"
+            if ($sig.Status -ne "Valid") {
+              throw "Authenticode signature verification failed for $f (Status=$($sig.Status): $($sig.StatusMessage))"
+            }
+            if (-not $sig.TimeStamperCertificate) {
+              throw "Missing RFC 3161 timestamp on $f (Azure Artifact Signing 3-day cert would expire!)"
+            }
           }
 
       - name: Smoke-test windowed LocalCPA.exe, native pywebview, bundled pdfplumber, and UTF-8 MCP JSON-RPC
@@ -168,7 +289,8 @@ jobs:
           p = subprocess.run([sys.argv[1], "mcp", "--profile", "full"], input=frames, capture_output=True, check=True)
           out = [json.loads(ln) for ln in p.stdout.decode("utf-8").splitlines() if ln.strip()]
           names = {t["name"] for t in out[1]["result"]["tools"]}
-          assert "split_1099b_statement" in names and "smb_import_feed" in names, f"Missing tools: {len(names)}"
+          assert len(names) == 73, f"Expected 73 tools, got {len(names)}"
+          assert {"split_1099b_statement", "smb_import_feed", "smb_audit_prior_books"}.issubset(names), f"Missing core/SMB tools: {len(names)}"
           print(f"Windows frozen UTF-8 MCP smoke test PASSED ({len(names)} tools verified).")
           '@
           python -c $utf8Smoke $McpExe
@@ -339,15 +461,12 @@ jobs:
           trap - EXIT
           echo "macOS LocalCPA.app native check + HTTP/favicon smoke test PASSED."
 
-          # 3. Verify 73-tool MCP JSON-RPC
+          # 3. Verify exact 73-tool MCP JSON-RPC (matching ci.yml)
           OUT=$(printf '%s\n%s\n' \
             '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2024-11-05","capabilities":{},"clientInfo":{"name":"ci-smoke","version":"1.0"}}}' \
             '{"jsonrpc":"2.0","id":2,"method":"tools/list","params":{}}' \
             | "$MCP_BIN" mcp --profile full)
-          echo "$OUT" | grep -q "split_1099b_statement"
-          echo "$OUT" | grep -q "smb_import_feed"
-          echo "$OUT" | grep -q "smb_audit_prior_books"
-          echo "macOS frozen MCP smoke test PASSED."
+          echo "$OUT" | python3 -c 'import json,sys; lines=[json.loads(l) for l in sys.stdin if l.strip()]; names={t["name"] for t in next(o for o in lines if o.get("id")==2)["result"]["tools"]}; assert len(names)==73, f"Expected 73 tools, got {len(names)}"; assert {"split_1099b_statement","smb_import_feed","smb_audit_prior_books"}.issubset(names); print(f"macOS frozen MCP smoke test PASSED ({len(names)} tools verified).")'
 
       - name: Upload macOS desktop artifacts
         uses: actions/upload-artifact@v4

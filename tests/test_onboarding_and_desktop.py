@@ -5,10 +5,12 @@ locked Claude Code sandbox, Web UI Setup & Connections APIs, and desktop lifecyc
 from __future__ import annotations
 
 import base64
+import ctypes
 import importlib.util
 import inspect
 import json
 import os
+import signal
 import stat
 import subprocess
 import sys
@@ -132,6 +134,19 @@ class TestOnboardingGuardrailsAndPackaging(unittest.TestCase):
                 self.assertTrue(res_bom["written"])
                 parsed_bom = json.loads(roaming_cfg.read_text(encoding="utf-8"))
                 self.assertIn("local-cpa", parsed_bom["mcpServers"])
+
+            # On macOS, a pre-created claude_desktop_config.json without Claude.app must NOT report installed=True!
+            mac_home = tdir / "MacHome"
+            mac_cfg = mac_home / "Library" / "Application Support" / "Claude" / "claude_desktop_config.json"
+            mac_cfg.parent.mkdir(parents=True, exist_ok=True)
+            mac_cfg.write_text(json.dumps({"mcpServers": {"local-cpa": {"command": "localcpa"}}}), encoding="utf-8")
+            real_is_dir = Path.is_dir
+            with mock.patch("local_cpa.setup_wizard.platform.system", return_value="Darwin"), \
+                 mock.patch("local_cpa.setup_wizard.Path.home", return_value=mac_home), \
+                 mock.patch.object(Path, "is_dir", lambda self: False if str(self).endswith("Claude.app") else real_is_dir(self)):
+                mac_info = detect_claude_desktop_configs()
+                self.assertFalse(mac_info["installed"])
+                self.assertTrue(mac_info["has_local_cpa_entry"])
 
     def test_locked_claude_code_sandbox_enforces_7216_gate_and_denies_bash(self) -> None:
         self.assertIn("claude-code", CLOUD_MCP_CLIENTS)
@@ -420,6 +435,7 @@ class TestOnboardingGuardrailsAndPackaging(unittest.TestCase):
 
         with tempfile.TemporaryDirectory() as td:
             with mock.patch.object(launcher, "_try_import_webview", return_value=fake_webview), \
+                 mock.patch.object(launcher, "_detect_primary_work_area", return_value=None), \
                  mock.patch.dict(os.environ, {}, clear=False):
                 os.environ.pop("LOCAL_CPA_NO_BROWSER", None)
                 os.environ.pop("LOCAL_CPA_BROWSER", None)
@@ -431,6 +447,7 @@ class TestOnboardingGuardrailsAndPackaging(unittest.TestCase):
         self.assertEqual(captured["kwargs"]["width"], 1360)
         self.assertEqual(captured["kwargs"]["height"], 880)
         self.assertEqual(captured["kwargs"]["min_size"], (960, 640))
+        self.assertEqual(captured["kwargs"]["background_color"], "#faf9f5")
         # Zero _js_api attribute-traversal surface: js_api must be None and only explicit closures exposed
         self.assertIsNone(captured["kwargs"]["js_api"])
         self.assertEqual(set(fake_window.exposed.keys()), {"ping", "save_base64_file", "save_file", "quit_app"})
@@ -620,6 +637,295 @@ class TestOnboardingGuardrailsAndPackaging(unittest.TestCase):
             res_quit = api.quit_app(secret_tok)
             self.assertTrue(res_quit["ok"])
             self.assertTrue(res_quit["quitting"])
+
+    def test_desktop_launcher_work_area_clamping_and_dpi(self) -> None:
+        launcher = _load_desktop_launcher()
+
+        # Unavailable or large desktop work area preserves full default 1360x880 / (960, 640)
+        self.assertEqual(launcher._compute_window_geometry(None), (1360, 880, (960, 640)))
+        self.assertEqual(launcher._compute_window_geometry((1920, 1040)), (1360, 880, (960, 640)))
+        self.assertEqual(launcher._compute_window_geometry((1360, 880)), (1360, 880, (960, 640)))
+
+        # 14" 1080p @ 150% scaling work area (1280x672) clamps strictly inside work area
+        # and keeps min_size shrinkable below initial (w, h)
+        w1, h1, (min_w1, min_h1) = launcher._compute_window_geometry((1280, 672))
+        self.assertLess(w1, 1280)
+        self.assertLess(h1, 672)
+        self.assertLess(min_w1, w1)
+        self.assertLess(min_h1, h1)
+        self.assertLess(min_w1, 1280)
+        self.assertLess(min_h1, 672)
+        self.assertEqual((w1, h1, (min_w1, min_h1)), (1177, 604, (960, 513)))
+
+        # 14" 720p @ 125% scaling work area (1024x528) clamps strictly inside work area
+        # and keeps min_size shrinkable below initial (w, h)
+        w2, h2, (min_w2, min_h2) = launcher._compute_window_geometry((1024, 528))
+        self.assertLess(w2, 1024)
+        self.assertLess(h2, 528)
+        self.assertLess(min_w2, w2)
+        self.assertLess(min_h2, h2)
+        self.assertLess(min_w2, 1024)
+        self.assertLess(min_h2, 528)
+        self.assertEqual((w2, h2, (min_w2, min_h2)), (942, 480, (800, 420)))
+
+        # macOS webview.screens fallback leaves 48px menu-bar/dock margin
+        fake_mac_wv = types.SimpleNamespace(screens=[types.SimpleNamespace(width=1440, height=900)])
+        with mock.patch.object(launcher.sys, "platform", "darwin"):
+            self.assertEqual(launcher._detect_primary_work_area(fake_mac_wv), (1440, 852))
+
+        # Windows SPI_GETWORKAREA (physical pixels -> logical DIPs via GetDpiForSystem) & Per-Monitor-V2 DPI awareness
+        dpi_calls = []
+        aware_fallback_calls = []
+        windll_names = []
+
+        def _fake_set_dpi(ctx):
+            dpi_calls.append(ctx.value)
+            return 1
+
+        def _fake_spi(action, ui_param, pv_param, f_win_ini):
+            self.assertEqual(action, 0x0030)
+            rect = pv_param._obj
+            rect.left = 0
+            rect.top = 0
+            rect.right = 1920
+            rect.bottom = 1008
+            return 1
+
+        def _fake_get_dpi():
+            return 144
+
+        def _fake_windll(name):
+            windll_names.append(name)
+            return types.SimpleNamespace(
+                SetProcessDpiAwarenessContext=_fake_set_dpi,
+                SystemParametersInfoW=_fake_spi,
+                GetDpiForSystem=_fake_get_dpi,
+            )
+
+        with mock.patch.object(launcher.sys, "platform", "win32"), \
+             mock.patch.object(launcher.ctypes, "WinDLL", side_effect=_fake_windll, create=True):
+            launcher._enable_windows_dpi_awareness()
+            self.assertEqual(dpi_calls, [ctypes.c_void_p(-4).value])
+            self.assertEqual(launcher._detect_primary_work_area(None), (1280, 672))
+            self.assertEqual(windll_names, ["user32", "user32"])
+
+        # Fallback to SetProcessDPIAware when SetProcessDpiAwarenessContext returns 0
+        def _fake_set_dpi_fail(ctx):
+            return 0
+
+        def _fake_set_aware():
+            aware_fallback_calls.append(True)
+            return 1
+
+        with mock.patch.object(launcher.sys, "platform", "win32"), \
+             mock.patch.object(
+                 launcher.ctypes,
+                 "WinDLL",
+                 return_value=types.SimpleNamespace(
+                     SetProcessDpiAwarenessContext=_fake_set_dpi_fail,
+                     SetProcessDPIAware=_fake_set_aware,
+                 ),
+                 create=True,
+             ):
+            launcher._enable_windows_dpi_awareness()
+            self.assertEqual(aware_fallback_calls, [True])
+
+        # Native window passes clamped dimensions and background_color="#faf9f5"
+        captured = {}
+
+        class _Win:
+            def expose(self, *funcs):
+                pass
+
+            def destroy(self):
+                pass
+
+        fake_wv = types.SimpleNamespace(
+            settings={},
+            create_window=lambda title, url, **kw: (captured.update(kw), _Win())[1],
+            start=lambda **kw: None,
+        )
+        with tempfile.TemporaryDirectory() as td:
+            with mock.patch.object(launcher, "_try_import_webview", return_value=fake_wv), \
+                 mock.patch.object(launcher, "_detect_primary_work_area", return_value=(1280, 672)), \
+                 mock.patch.dict(os.environ, {}, clear=False):
+                os.environ.pop("LOCAL_CPA_NO_BROWSER", None)
+                os.environ.pop("LOCAL_CPA_BROWSER", None)
+                rc = launcher.main(["--port", "0", "--data-dir", td])
+        self.assertEqual(rc, 0)
+        self.assertEqual(captured["width"], 1177)
+        self.assertEqual(captured["height"], 604)
+        self.assertEqual(captured["min_size"], (960, 513))
+        self.assertEqual(captured["background_color"], "#faf9f5")
+
+    def test_desktop_launcher_windows_edge_app_fallback_and_process_watcher(self) -> None:
+        launcher = _load_desktop_launcher()
+
+        # 1. Edge --app= launch passes --window-size and isolated --user-data-dir and returns Popen handle
+        with tempfile.TemporaryDirectory() as td:
+            tdir = Path(td)
+            pf86 = tdir / "ProgramFilesX86"
+            fake_edge = pf86 / "Microsoft" / "Edge" / "Application" / "msedge.exe"
+            fake_edge.parent.mkdir(parents=True, exist_ok=True)
+            fake_edge.write_bytes(b"fake-edge")
+            data_dir = tdir / "data"
+            data_dir.mkdir()
+
+            fake_proc = mock.MagicMock()
+            popen_calls = []
+
+            def _fake_popen(cmd, **kwargs):
+                popen_calls.append(cmd)
+                return fake_proc
+
+            with mock.patch.object(launcher.sys, "platform", "win32"), \
+                 mock.patch.dict(os.environ, {"ProgramFiles(x86)": str(pf86)}, clear=False), \
+                 mock.patch.object(launcher, "_detect_primary_work_area", return_value=(1280, 672)), \
+                 mock.patch.object(launcher.subprocess, "Popen", side_effect=_fake_popen), \
+                 mock.patch.object(launcher.webbrowser, "open") as mock_wb:
+                proc = launcher._open_windows_edge_app_or_browser(
+                    "http://127.0.0.1:8742/",
+                    prefer_app_window=True,
+                    data_dir=data_dir,
+                )
+
+            self.assertIs(proc, fake_proc)
+            mock_wb.assert_not_called()
+            self.assertEqual(len(popen_calls), 1)
+            cmd = popen_calls[0]
+            self.assertEqual(cmd[0], str(fake_edge))
+            self.assertIn("--app=http://127.0.0.1:8742/", cmd)
+            self.assertIn("--window-size=1177,604", cmd)
+            self.assertIn("--no-first-run", cmd)
+            self.assertIn("--no-default-browser-check", cmd)
+            expected_profile = data_dir.resolve() / "edge-app-profile"
+            self.assertIn(f"--user-data-dir={expected_profile}", cmd)
+            self.assertTrue(expected_profile.is_dir())
+            if os.name == "posix":
+                self.assertEqual(stat.S_IMODE(expected_profile.stat().st_mode), 0o700)
+
+            # Symlinked edge-app-profile directory MUST be refused by _resolve_edge_profile_dir
+            sym_data_dir = tdir / "sym_data"
+            sym_data_dir.mkdir()
+            sym_target = tdir / "elsewhere"
+            sym_target.mkdir()
+            sym_profile = sym_data_dir / "edge-app-profile"
+            try:
+                sym_profile.symlink_to(sym_target, target_is_directory=True)
+            except OSError:
+                sym_profile = None
+            if sym_profile is not None:
+                self.assertIsNone(launcher._resolve_edge_profile_dir(sym_data_dir))
+
+        # 2. Watcher guards against immediate exit (< 2s with code 0) so handoffs never kill the server
+        fast_shutdown = mock.MagicMock()
+
+        class _FastExitProc:
+            def wait(self) -> int:
+                return 0
+
+        t_fast = launcher._watch_edge_app_process(_FastExitProc(), fast_shutdown, min_lifetime_sec=2.0)
+        t_fast.join(timeout=2.0)
+        fast_shutdown.assert_not_called()
+
+        # Watcher DOES shut down the server once a real Edge session closes
+        real_shutdown = mock.MagicMock()
+        t_real = launcher._watch_edge_app_process(_FastExitProc(), real_shutdown, min_lifetime_sec=0.0)
+        t_real.join(timeout=2.0)
+        real_shutdown.assert_called_once()
+
+        # 3. Runtime webview.start() failure on win32 routes through Edge --app= helper and shuts down on close
+        edge_calls = []
+
+        class _ClosingEdgeProc:
+            def wait(self) -> int:
+                return 0
+
+        def _fake_edge_fallback(url, *, prefer_app_window, data_dir=None):
+            edge_calls.append((url, prefer_app_window, data_dir))
+            return _ClosingEdgeProc()
+
+        class _Win:
+            def expose(self, *funcs):
+                pass
+
+            def destroy(self):
+                pass
+
+        fake_wv_fail = types.SimpleNamespace(
+            settings={},
+            create_window=lambda title, url, **kw: _Win(),
+            start=mock.MagicMock(side_effect=RuntimeError("WebView2 runtime missing")),
+        )
+        with tempfile.TemporaryDirectory() as td:
+            with mock.patch.object(launcher.sys, "platform", "win32"), \
+                 mock.patch.object(launcher, "_try_import_webview", return_value=fake_wv_fail), \
+                 mock.patch.object(launcher, "_detect_primary_work_area", return_value=None), \
+                 mock.patch.object(launcher, "_EDGE_MIN_LIFETIME_SEC", 0.0), \
+                 mock.patch.object(launcher, "_open_windows_edge_app_or_browser", side_effect=_fake_edge_fallback), \
+                 mock.patch.object(launcher.webbrowser, "open") as mock_wb, \
+                 mock.patch.dict(os.environ, {}, clear=False):
+                os.environ.pop("LOCAL_CPA_NO_BROWSER", None)
+                os.environ.pop("LOCAL_CPA_BROWSER", None)
+                rc = launcher.main(["--port", "0", "--data-dir", td])
+
+        self.assertEqual(rc, 0)
+        mock_wb.assert_not_called()
+        self.assertEqual(len(edge_calls), 1)
+        self.assertTrue(edge_calls[0][0].startswith("http://127.0.0.1:"))
+        self.assertTrue(edge_calls[0][1])
+        self.assertEqual(edge_calls[0][2], Path(td))
+
+        # 4. Signal handler (_signal_close) during webview.start() fallback invokes orig_srv_shutdown,
+        #    NOT window.destroy(), so SIGINT/SIGTERM never hangs the fallback server loop.
+        with tempfile.TemporaryDirectory() as td:
+            registered_handlers = {}
+            destroy_calls = []
+            shutdown_called = threading.Event()
+
+            class _NeverStartedWin:
+                def expose(self, *funcs):
+                    pass
+
+                def destroy(self):
+                    destroy_calls.append(True)
+
+            srv = create_server(host="127.0.0.1", port=0, data_dir=Path(td), allow_shutdown=True)
+            real_shutdown = srv.shutdown
+
+            def _spy_shutdown():
+                shutdown_called.set()
+                real_shutdown()
+
+            srv.shutdown = _spy_shutdown
+            port = int(srv.server_address[1])
+            url = f"http://127.0.0.1:{port}/"
+
+            def _capture_signal(sig, handler):
+                registered_handlers[sig] = handler
+
+            def _fallback_triggers_sigterm(u, *, prefer_app_window, data_dir=None):
+                handler = registered_handlers.get(signal.SIGTERM)
+                self.assertIsNotNone(handler)
+                handler(signal.SIGTERM, None)
+                if not shutdown_called.wait(timeout=2.0):
+                    real_shutdown()
+                    self.fail("_signal_close did not call orig_srv_shutdown during fallback")
+                return None
+
+            fake_wv_sig = types.SimpleNamespace(
+                settings={},
+                create_window=lambda title, u, **kw: _NeverStartedWin(),
+                start=mock.MagicMock(side_effect=RuntimeError("WebView2 runtime missing")),
+            )
+            with mock.patch.object(launcher.signal, "signal", side_effect=_capture_signal), \
+                 mock.patch.object(launcher, "_detect_primary_work_area", return_value=None), \
+                 mock.patch.object(launcher, "_open_windows_edge_app_or_browser", side_effect=_fallback_triggers_sigterm):
+                rc_sig = launcher._run_native_window(fake_wv_sig, srv, url, "127.0.0.1", data_dir=Path(td))
+
+            self.assertEqual(rc_sig, 0)
+            self.assertTrue(shutdown_called.is_set())
+            self.assertEqual(destroy_calls, [])
 
 
 if __name__ == "__main__":

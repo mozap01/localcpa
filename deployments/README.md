@@ -37,7 +37,7 @@ What `test_windows_utm.sh` + `win_guest_verify.ps1` verify automatically inside 
 - **Desktop & Start Menu shortcuts** created
 - **`LocalCPA-mcp.exe --check-only`** passes (and enforces `[window=native]` with `--require-native`)
 - **`LocalCPA-mcp.exe doctor --no-probe`** reports `frozen_binary=true` & `pdf_intake_installed=true`
-- **Raw UTF-8 smart-quote (`U+2014` + `U+2019`) MCP JSON-RPC** returns 73+ tools with exit code `0` (proves Windows `cp1252` safety without Python)
+- **Raw UTF-8 smart-quote (`U+2014` + `U+2019`) MCP JSON-RPC** returns 73 tools with exit code `0` (proves Windows `cp1252` safety without Python)
 - **Real windowed `LocalCPA.exe` (`console=False`)** answers `/api/health`, `/static/favicon.ico`, `/api/smb/seed-demo`, `/api/smb/reports/workpapers.xlsx` (`PK` magic), `/api/smb/packet/download` (`PK` magic), and exits cleanly on `/api/shutdown` with **zero orphan processes**
 - Optional `--test-uninstall` flag verifies silent uninstall removes `LocalCPA.exe` cleanly
 - Optional `--launch-gui` flag launches `LocalCPA.exe` in the interactive Windows desktop session for visual/Save-dialog click-through
@@ -47,3 +47,4 @@ What `test_windows_utm.sh` + `win_guest_verify.ps1` verify automatically inside 
 - [test_windows_utm.sh](test_windows_utm.sh) — macOS host driver that transfers an installer over the local UTM vmnet bridge (SHA-256 verified) and executes `win_guest_verify.ps1` inside the VM via `utmctl`
 - [win_guest_verify.ps1](win_guest_verify.ps1) — Zero-Python PowerShell end-to-end verification suite (runs inside UTM or on any physical Windows 10/11 PC)
 - [fetch_ci_desktop_artifacts.sh](fetch_ci_desktop_artifacts.sh) — Triggers/downloads GitHub Actions desktop installer builds via `gh`
+- [deploy_site.sh](deploy_site.sh) — Runs `site/` AEO/CSP unit tests, verifies `?v=<N>` asset cache-bust consistency, deploys `site/` directly to Cloudflare Pages (`localcpa.app`), and verifies live HTTP 200 + CSP headers

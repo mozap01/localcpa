@@ -52,7 +52,7 @@ Confirm the local UTM VM is running (`utmctl status "Windows 11"` → `started`)
 ```bash
 deployments/test_windows_utm.sh /tmp/localcpa-ci-artifacts/localcpa-windows-desktop/LocalCPA-Setup-*-win64.exe --require-native --launch-gui
 ```
-Verify all 7 checks pass inside Windows 11 (`Python Present: False`, user-scope install with zero UAC, `[window=native]`, `doctor`, 72-tool UTF-8 MCP JSON-RPC, live HTTP/XLSX/ZIP E2E, clean `/api/shutdown` with zero orphans) and confirm `LocalCPA.exe` launches with `msedgewebview2`.
+Verify all 7 checks pass inside Windows 11 (`Python Present: False`, user-scope install with zero UAC, `[window=native]`, `doctor`, 73-tool UTF-8 MCP JSON-RPC, live HTTP/XLSX/ZIP E2E, clean `/api/shutdown` with zero orphans) and confirm `LocalCPA.exe` launches with `msedgewebview2`.
 
 *(If any bug is found in Gates 3–4, fix it, re-run from Gate 1, and never tag a broken commit.)*
 
@@ -63,10 +63,10 @@ Release notes **MUST** start with this plain-English download block (filled in w
 | Your computer | Click |
 |---|---|
 | Windows 10/11 | `LocalCPA-Setup-X.Y.Z-win64.exe` |
-| Mac with Apple chip (M1+) | `LocalCPA-X.Y.Z-macos-arm64.dmg` |
-| Mac with Intel processor | `LocalCPA-X.Y.Z-macos-x86_64.dmg` |
+| Mac with Apple chip (M1+) | `LocalCPA-X.Y.Z-macos-arm64.dmg` (Apple-notarized) |
+| Mac with Intel processor | `LocalCPA-X.Y.Z-macos-x86_64.dmg` (Apple-notarized) |
 
-Ignore "Source code" and `portable.zip` (IT admins only). First launch shows a security warning because the app isn't code-signed yet — click-through steps: https://github.com/mozap01/localcpa/blob/main/docs/cpa-quickstart.md#troubleshooting-first-launch
+Ignore "Source code" and `portable.zip` (IT admins only). macOS builds are Developer ID signed and Apple-notarized (drag to Applications and open normally). Windows builds show a one-time SmartScreen prompt until Azure Artifact Signing is live — click-through steps: https://github.com/mozap01/localcpa/blob/main/docs/cpa-quickstart.md#troubleshooting-first-launch
 ```
 
 Create the GitHub Release, **pre-attaching `dist/LocalCPA-X.Y.Z-macos-arm64.dmg`** built in Gate 2 (`release-desktop.yml` auto-detects the pre-attached `arm64` DMG, skips GitHub's congested `macos-latest` queue, builds Windows x64 + Intel macOS `x86_64`, includes the `arm64` DMG in `SHA256SUMS.txt`, and finishes 100% green):
@@ -79,6 +79,10 @@ gh release view vX.Y.Z --json tagName,url,assets --jq '{tag: .tagName, url: .url
 gh api repos/mozap01/localcpa/commits/HEAD/check-runs --jq '[.check_runs[] | select(.conclusion != "success" and .conclusion != "skipped") | {name, status, conclusion}]'
 ```
 Expected assets: `LocalCPA-Setup-X.Y.Z-win64.exe`, `LocalCPA-X.Y.Z-win64-portable.zip`, `LocalCPA-X.Y.Z-macos-arm64.dmg`, `LocalCPA-X.Y.Z-macos-x86_64.dmg`, `SHA256SUMS.txt`, and `[]` (`0` non-green check-runs on `HEAD`).
+
+After all 5 release assets and `SHA256SUMS.txt` are live:
+1. **Update Homebrew Cask (`mozap01/homebrew-tap`):** Download `SHA256SUMS.txt` from the release (`gh release download vX.Y.Z -p SHA256SUMS.txt -O -`), update `Casks/localcpa.rb` (`version "X.Y.Z"` plus the `arm64` and `x86_64` `sha256` hashes for `LocalCPA-X.Y.Z-macos-arm64.dmg` and `LocalCPA-X.Y.Z-macos-x86_64.dmg`), commit, and push to `mozap01/homebrew-tap`.
+2. **Deploy `localcpa.app` (`site/`):** Run `deployments/deploy_site.sh` so `/download/` and `_redirects` point immediately to the live `vX.Y.Z` installers.
 
 ## Step 7: Chain Into End-of-Session Handoff
 After publishing, activate and run the `end-of-session-handoff` skill (`.agents/skills/end-of-session-handoff/SKILL.md`) to clean temporary files, check repo hygiene, update `AGENTS.md` for any newly discovered quirks, and write a handoff artifact.

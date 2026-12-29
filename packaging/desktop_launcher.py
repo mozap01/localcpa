@@ -15,6 +15,7 @@ from __future__ import annotations
 import argparse
 import base64
 import binascii
+import ctypes
 import hmac
 import importlib
 import inspect
@@ -33,14 +34,16 @@ import webbrowser
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
 
-from local_cpa import __version__
+from local_cpa import __version__, get_data_dir
 from local_cpa.web import create_server
 
 WINDOW_TITLE = "LocalCPA — Offline CPA Workbench"
 WINDOW_WIDTH = 1360
 WINDOW_HEIGHT = 880
 WINDOW_MIN_SIZE = (960, 640)
+WINDOW_BACKGROUND_COLOR = "#faf9f5"
 MAX_SAVE_FILE_BYTES = 64 * 1024 * 1024  # 64 MiB hard cap for JS-to-Python save bridge
+_EDGE_MIN_LIFETIME_SEC = 2.0
 
 _WINDOWS_RESERVED_STEMS = frozenset({
     "CON", "PRN", "AUX", "NUL",
@@ -140,8 +143,182 @@ def _probe_windows_clr_webview_safe() -> bool:
     return _WIN32_WEBVIEW_PROBE_CACHE
 
 
-def _open_windows_edge_app_or_browser(url: str, *, prefer_app_window: bool) -> None:
-    """Open `url` in a chromeless Microsoft Edge `--app=` window on Windows when available, else default browser."""
+def _enable_windows_dpi_awareness() -> None:
+    """Enable Per-Monitor-V2 DPI awareness on Windows before creating a native window."""
+    if sys.platform != "win32":
+        return
+    try:
+        user32 = ctypes.WinDLL("user32")
+    except Exception:
+        return
+    try:
+        set_ctx = getattr(user32, "SetProcessDpiAwarenessContext", None)
+        if set_ctx is not None:
+            set_ctx.argtypes = [ctypes.c_void_p]
+            set_ctx.restype = ctypes.c_int
+            # DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2 == (DPI_AWARENESS_CONTEXT)-4
+            if set_ctx(ctypes.c_void_p(-4)):
+                return
+    except Exception:
+        pass
+    try:
+        set_aware = getattr(user32, "SetProcessDPIAware", None)
+        if set_aware is not None:
+            set_aware.argtypes = []
+            set_aware.restype = ctypes.c_int
+            set_aware()
+    except Exception:
+        pass
+
+
+def _detect_primary_work_area(webview_mod: Optional[Any] = None) -> Optional[Tuple[int, int]]:
+    """Return the primary monitor's usable `(width, height)` work area in logical DIPs, or `None` if unavailable."""
+    if sys.platform == "win32":
+        try:
+            class _RECT(ctypes.Structure):
+                _fields_ = [
+                    ("left", ctypes.c_long),
+                    ("top", ctypes.c_long),
+                    ("right", ctypes.c_long),
+                    ("bottom", ctypes.c_long),
+                ]
+
+            user32 = ctypes.WinDLL("user32")
+            spi = user32.SystemParametersInfoW
+            spi.argtypes = [ctypes.c_uint, ctypes.c_uint, ctypes.c_void_p, ctypes.c_uint]
+            spi.restype = ctypes.c_int
+
+            rect = _RECT()
+            if spi(0x0030, 0, ctypes.byref(rect), 0):
+                phys_w = int(rect.right - rect.left)
+                phys_h = int(rect.bottom - rect.top)
+                if phys_w > 0 and phys_h > 0:
+                    dpi = 96
+                    try:
+                        get_dpi = getattr(user32, "GetDpiForSystem", None)
+                        if get_dpi is not None:
+                            get_dpi.argtypes = []
+                            get_dpi.restype = ctypes.c_uint
+                            detected_dpi = int(get_dpi())
+                            if detected_dpi > 0:
+                                dpi = detected_dpi
+                    except Exception:
+                        dpi = 96
+                    width = (phys_w * 96) // dpi
+                    height = (phys_h * 96) // dpi
+                    if width > 0 and height > 0:
+                        return (width, height)
+        except Exception:
+            pass
+
+    if webview_mod is not None:
+        try:
+            screens = getattr(webview_mod, "screens", None)
+            if screens:
+                primary = screens[0]
+                sw = getattr(primary, "width", None)
+                sh = getattr(primary, "height", None)
+                if (
+                    isinstance(sw, int)
+                    and isinstance(sh, int)
+                    and not isinstance(sw, bool)
+                    and not isinstance(sh, bool)
+                    and sw > 0
+                    and sh > 0
+                ):
+                    if sys.platform == "darwin" and sh > 48:
+                        sh -= 48
+                    return (sw, sh)
+        except Exception:
+            pass
+
+    return None
+
+
+def _compute_window_geometry(
+    work_area: Optional[Tuple[int, int]],
+) -> Tuple[int, int, Tuple[int, int]]:
+    """Compute initial `(width, height, (min_w, min_h))` clamped cleanly inside `work_area`."""
+    if work_area is None:
+        return WINDOW_WIDTH, WINDOW_HEIGHT, WINDOW_MIN_SIZE
+    work_w, work_h = int(work_area[0]), int(work_area[1])
+    if work_w <= 0 or work_h <= 0:
+        return WINDOW_WIDTH, WINDOW_HEIGHT, WINDOW_MIN_SIZE
+    if work_w >= WINDOW_WIDTH and work_h >= WINDOW_HEIGHT:
+        return WINDOW_WIDTH, WINDOW_HEIGHT, WINDOW_MIN_SIZE
+
+    w = min(WINDOW_WIDTH, max(760, int(work_w * 0.92)), work_w)
+    h = min(WINDOW_HEIGHT, max(480, int(work_h * 0.90)), work_h)
+    min_w = min(WINDOW_MIN_SIZE[0], max(640, int(w * 0.85)), w)
+    min_h = min(WINDOW_MIN_SIZE[1], max(420, int(h * 0.85)), h)
+    return w, h, (min_w, min_h)
+
+
+def _resolve_edge_profile_dir(data_dir: Optional[Path]) -> Optional[Path]:
+    """Return an isolated `edge-app-profile` directory under `data_dir` (or default LocalCPA data dir)."""
+    try:
+        base_dir = Path(data_dir).expanduser().resolve() if data_dir is not None else get_data_dir().resolve()
+        profile_dir = base_dir / "edge-app-profile"
+        if profile_dir.is_symlink():
+            return None
+        profile_dir.mkdir(parents=True, exist_ok=True)
+        if os.name == "posix":
+            try:
+                os.chmod(profile_dir, 0o700)
+            except OSError:
+                pass
+        return profile_dir
+    except Exception:
+        return None
+
+
+def _watch_edge_app_process(
+    proc: Any,
+    shutdown_fn: Callable[[], None],
+    *,
+    min_lifetime_sec: Optional[float] = None,
+) -> threading.Thread:
+    """
+    Wait on a dedicated Edge `--app=` process in a daemon thread and call `shutdown_fn()`
+    once the user closes the window.
+
+    Guards against instantaneous exit (`< min_lifetime_sec` with return code 0), which can
+    happen if Edge handed off the window to an already-running process sharing the profile.
+    """
+    threshold = _EDGE_MIN_LIFETIME_SEC if min_lifetime_sec is None else float(min_lifetime_sec)
+    started_at = time.monotonic()
+
+    def _wait_and_shutdown() -> None:
+        try:
+            rc = proc.wait()
+        except Exception:
+            return
+        elapsed = time.monotonic() - started_at
+        if rc == 0 and elapsed < threshold:
+            return
+        try:
+            shutdown_fn()
+        except Exception:
+            pass
+
+    watcher = threading.Thread(target=_wait_and_shutdown, name="localcpa-edge-watch", daemon=True)
+    watcher.start()
+    return watcher
+
+
+def _open_windows_edge_app_or_browser(
+    url: str,
+    *,
+    prefer_app_window: bool,
+    data_dir: Optional[Path] = None,
+) -> Optional[subprocess.Popen[Any]]:
+    """
+    Open `url` in a chromeless Microsoft Edge `--app=` window on Windows when available,
+    else open the system default browser.
+
+    When launched with an isolated `--user-data-dir`, returns the `subprocess.Popen` handle
+    so callers can shut down the local HTTP server when the Edge app window closes.
+    """
     if sys.platform == "win32" and prefer_app_window:
         candidates = [
             Path(os.environ.get("ProgramFiles(x86)") or r"C:\Program Files (x86)") / "Microsoft" / "Edge" / "Application" / "msedge.exe",
@@ -150,17 +327,30 @@ def _open_windows_edge_app_or_browser(url: str, *, prefer_app_window: bool) -> N
         for edge_exe in candidates:
             if edge_exe.is_file():
                 try:
-                    subprocess.Popen(
-                        [str(edge_exe), f"--app={url}"],
+                    _enable_windows_dpi_awareness()
+                    win_w, win_h, _ = _compute_window_geometry(_detect_primary_work_area(None))
+                    cmd = [
+                        str(edge_exe),
+                        f"--app={url}",
+                        f"--window-size={win_w},{win_h}",
+                        "--no-first-run",
+                        "--no-default-browser-check",
+                    ]
+                    profile_dir = _resolve_edge_profile_dir(data_dir)
+                    if profile_dir is not None:
+                        cmd.append(f"--user-data-dir={profile_dir}")
+                    proc = subprocess.Popen(
+                        cmd,
                         stdin=subprocess.DEVNULL,
                         stdout=subprocess.DEVNULL,
                         stderr=subprocess.DEVNULL,
                         creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
                     )
-                    return
+                    return proc if profile_dir is not None else None
                 except Exception:
                     break
     webbrowser.open(url)
+    return None
 
 
 def _try_import_webview(*, verify_platform: bool = False) -> Optional[Any]:
@@ -466,7 +656,14 @@ class DesktopBridgeApi:
         return (ping, save_base64_file, save_file, quit_app)
 
 
-def _run_native_window(webview_mod: Any, srv: Any, url: str, host: str) -> int:
+def _run_native_window(
+    webview_mod: Any,
+    srv: Any,
+    url: str,
+    host: str,
+    *,
+    data_dir: Optional[Path] = None,
+) -> int:
     """Serve LocalCPA on a background thread while hosting the native OS desktop window."""
     actual_port = int(srv.server_address[1])
     server_thread = threading.Thread(target=srv.serve_forever, name="localcpa-http", daemon=True)
@@ -493,15 +690,19 @@ def _run_native_window(webview_mod: Any, srv: Any, url: str, host: str) -> int:
         allowed_origin=allowed_origin,
     )
 
+    _enable_windows_dpi_awareness()
+    win_width, win_height, win_min_size = _compute_window_geometry(_detect_primary_work_area(webview_mod))
+
     # Create window with js_api=None so pywebview's `get_nested_attribute(window._js_api, ...)`
     # can never traverse internal Python objects; expose only the 4 explicit bridge closures.
     window = webview_mod.create_window(
         WINDOW_TITLE,
         url,
         js_api=None,
-        width=WINDOW_WIDTH,
-        height=WINDOW_HEIGHT,
-        min_size=WINDOW_MIN_SIZE,
+        width=win_width,
+        height=win_height,
+        min_size=win_min_size,
+        background_color=WINDOW_BACKGROUND_COLOR,
         text_select=True,
     )
     api._attach_window(window)
@@ -509,6 +710,7 @@ def _run_native_window(webview_mod: Any, srv: Any, url: str, host: str) -> int:
         window.expose(*api._build_exposed_functions())
 
     closing = threading.Event()
+    fallback_active = False
     orig_srv_shutdown = srv.shutdown
 
     def _coordinated_shutdown() -> None:
@@ -526,7 +728,7 @@ def _run_native_window(webview_mod: Any, srv: Any, url: str, host: str) -> int:
 
     def _signal_close(_signum: int, _frame: Any) -> None:
         closing.set()
-        if window is not None and hasattr(window, "destroy"):
+        if not fallback_active and window is not None and hasattr(window, "destroy"):
             threading.Thread(target=window.destroy, daemon=True).start()
         else:
             threading.Thread(target=orig_srv_shutdown, daemon=True).start()
@@ -558,9 +760,16 @@ def _run_native_window(webview_mod: Any, srv: Any, url: str, host: str) -> int:
             file=sys.stderr,
             flush=True,
         )
+        fallback_active = True
         closing.set()
         srv.shutdown = orig_srv_shutdown
-        webbrowser.open(url)
+        edge_proc = _open_windows_edge_app_or_browser(
+            url,
+            prefer_app_window=True,
+            data_dir=data_dir,
+        )
+        if edge_proc is not None:
+            _watch_edge_app_process(edge_proc, orig_srv_shutdown)
         try:
             while server_thread.is_alive():
                 server_thread.join(timeout=0.5)
@@ -693,7 +902,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         )
         actual_port = int(srv.server_address[1])
         url = f"http://{host}:{actual_port}/"
-        return _run_native_window(webview_mod, srv, url, host)
+        return _run_native_window(webview_mod, srv, url, host, data_dir=args.data_dir)
 
     # Browser-tab fallback mode:
     # On frozen macOS launches WITHOUT a native window (e.g. `--browser` or no pywebview),
@@ -753,11 +962,22 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         except (OSError, ValueError):
             pass
 
+    launch_timer: Optional[threading.Timer] = None
+    server_stopped = threading.Event()
     if not args.no_browser and not os.environ.get("LOCAL_CPA_NO_BROWSER"):
-        threading.Timer(
-            0.4,
-            lambda: _open_windows_edge_app_or_browser(url, prefer_app_window=want_native_window),
-        ).start()
+        def _launch_fallback_window() -> None:
+            if server_stopped.is_set():
+                return
+            edge_proc = _open_windows_edge_app_or_browser(
+                url,
+                prefer_app_window=want_native_window,
+                data_dir=args.data_dir,
+            )
+            if edge_proc is not None:
+                _watch_edge_app_process(edge_proc, srv.shutdown)
+
+        launch_timer = threading.Timer(0.4, _launch_fallback_window)
+        launch_timer.start()
 
     print(f"LocalCPA v{__version__} running locally at {url} (127.0.0.1 only · Press Ctrl+C to stop)", flush=True)
     try:
@@ -765,6 +985,12 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     except KeyboardInterrupt:
         pass
     finally:
+        server_stopped.set()
+        if launch_timer is not None:
+            try:
+                launch_timer.cancel()
+            except Exception:
+                pass
         srv.server_close()
     return 0
 

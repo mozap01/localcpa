@@ -333,9 +333,31 @@ def detect_claude_desktop_configs() -> Dict[str, Any]:
     else:
         active_path = candidates[0][1]
 
-    installed = bool(existing_dirs or msix_entries)
-    if sys_name == "Darwin" and Path("/Applications/Claude.app").is_dir():
-        installed = True
+    if sys_name == "Darwin":
+        installed = (
+            Path("/Applications/Claude.app").is_dir()
+            or (Path.home() / "Applications" / "Claude.app").is_dir()
+        )
+    elif sys_name == "Windows":
+        local_base = Path(os.environ.get("LOCALAPPDATA") or (Path.home() / "AppData" / "Local"))
+        win_exe_installed = (
+            (local_base / "AnthropicClaude" / "claude.exe").is_file()
+            or (local_base / "Programs" / "Claude" / "Claude.exe").is_file()
+        )
+        # Existing Roaming\Claude only proves an installed app if it contains real Electron profile data
+        # (not merely a claude_desktop_config.json pre-created by LocalCPA).
+        roaming_has_profile = False
+        for _, p in roaming_entries:
+            try:
+                others = [c for c in p.parent.iterdir() if c.name.lower() != "claude_desktop_config.json"]
+                if others:
+                    roaming_has_profile = True
+                    break
+            except OSError:
+                pass
+        installed = bool(msix_entries or win_exe_installed or roaming_has_profile)
+    else:
+        installed = bool(existing_dirs)
 
     has_entry = False
     stale_warning: Optional[str] = None
@@ -565,7 +587,15 @@ def configure_mcp_client(
         result["cloud_egress_acknowledged"] = bool(acknowledge_cloud_egress)
     if c_norm == "claude":
         cd_info = detect_claude_desktop_configs()
-        result["restart_instruction"] = cd_info["restart_instruction"]
+        result["claude_desktop_installed"] = cd_info["installed"]
+        result["restart_instruction"] = (
+            cd_info["restart_instruction"]
+            if cd_info["installed"]
+            else (
+                "Claude Desktop app was not found on this computer yet. "
+                "Install Claude Desktop from https://claude.ai/download and it will automatically load the saved LocalCPA connector."
+            )
+        )
         result["msix_detected"] = cd_info["msix_detected"]
         result["conflict_detected"] = cd_info["conflict_detected"]
     omp_overlay_path: Optional[Path] = None

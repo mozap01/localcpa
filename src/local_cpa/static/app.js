@@ -28,6 +28,8 @@
     ncSlugTouched: false,
     onboardingDismissed: false,
     aiCalloutDismissed: false,
+    bootComplete: false,
+    allowShutdown: false,
     llmReady: false,
     llmEndpoints: [],
     detectedModels: [],
@@ -437,12 +439,35 @@
     }
   }
 
+  function isNativeDesktopWindow() {
+    return Boolean(window.pywebview && window.pywebview.api);
+  }
+
+  function syncStopServerButtonVisibility() {
+    const btnStop = $("btn-stop-server");
+    if (!btnStop) return;
+    btnStop.classList.toggle("hidden", isNativeDesktopWindow() || !STATE.allowShutdown);
+  }
+
+  function updateWorkspaceSwitcherVisibility() {
+    const wsSwitcher = document.querySelector(".workspace-switcher");
+    if (wsSwitcher) {
+      wsSwitcher.classList.toggle("hidden", STATE.workspaces.length === 0);
+    }
+  }
+
   function updateClientVisibility() {
     const hasClient = Boolean(STATE.activeSlug);
     const agEmpty = $("agent-empty-state");
     const agBody = $("agent-active-body");
-    if (agEmpty) agEmpty.classList.toggle("hidden", hasClient);
+    if (agEmpty) agEmpty.classList.toggle("hidden", hasClient || !STATE.bootComplete);
     if (agBody) agBody.classList.toggle("hidden", !hasClient);
+    updateWorkspaceSwitcherVisibility();
+    const chainPill = $("pill-chain-status");
+    if (chainPill && !hasClient) {
+      chainPill.className = "pill pill-neutral hidden";
+      chainPill.textContent = "Firm View";
+    }
     $("active-client-home").classList.toggle("hidden", !hasClient);
     $("review-no-client").classList.toggle("hidden", hasClient);
     $("review-workspace-content").classList.toggle("hidden", !hasClient);
@@ -481,7 +506,7 @@
 
     const chainPill = $("pill-chain-status");
     if (!STATE.activeSlug) {
-      chainPill.className = "pill pill-neutral";
+      chainPill.className = "pill pill-neutral hidden";
       chainPill.textContent = "Firm View";
       await loadFirmOverview();
       return;
@@ -579,6 +604,7 @@
     try {
       const data = await api("/api/smb/firm-overview");
       STATE.workspaces = data.clients || [];
+      updateWorkspaceSwitcherVisibility();
 
       const sw = $("client-switcher");
       const current = STATE.activeSlug;
@@ -1942,22 +1968,36 @@
     if (hint) hint.classList.toggle("hidden", isReady);
     const agCallout = $("agent-ai-callout");
     if (agCallout) {
-      agCallout.classList.toggle("hidden", isReady || hasVoice || Boolean(STATE.aiCalloutDismissed));
+      agCallout.classList.add("hidden");
     }
     const emptyBadge = $("empty-ai-badge");
     const emptyBtn = $("empty-btn-open-ai");
     if (emptyBadge) {
       emptyBadge.className = "paper-pill " + ((isReady || hasVoice) ? "ok" : "info");
-      emptyBadge.textContent = (isReady || hasVoice) ? "Active · 100% Offline" : "Optional · 100% On This PC";
+      emptyBadge.textContent = (isReady || hasVoice) ? "Ready" : "Optional";
     }
     if (emptyBtn) {
-      emptyBtn.textContent = (isReady || hasVoice) ? "Manage Local Bundle" : "Scan My PC & Get Bundle";
+      const lbl = emptyBtn.querySelector(".empty-ai-btn-label");
+      const nextText = (isReady || hasVoice) ? "Manage Offline AI" : "Private Offline AI";
+      if (lbl) {
+        lbl.textContent = nextText;
+      } else {
+        emptyBtn.textContent = nextText;
+      }
     }
     const pill = $("pill-ai-status");
-    if (pill && !isReady && hasVoice) {
-      pill.className = "pill pill-ok pill-btn";
-      pill.textContent = "Offline Voice: Ready";
-      pill.title = "Offline Voice Notes active — click to manage or add Offline Accounting Q&A / Claude / Grok";
+    if (pill) {
+      const showAiPill = isReady || hasVoice;
+      if (!showAiPill) {
+        pill.className = "pill pill-ai-cta pill-btn hidden";
+        pill.textContent = "Offline AI";
+      } else if (!isReady && hasVoice) {
+        pill.className = "pill pill-ok pill-btn";
+        pill.textContent = "Offline Voice: Ready";
+        pill.title = "Offline Voice Notes active — click to manage Offline AI & Voice Notes";
+      } else {
+        pill.classList.remove("hidden");
+      }
     }
     const askInp = $("ag-ask-input");
     if (askInp) {
@@ -2025,15 +2065,11 @@
           el.innerHTML =
             '<span class="badge-warn">ONLINE (0 MODELS): ' + esc(names) + "</span> " +
             '<span class="hint">Click Setup &amp; Connections above to finish 1-click Offline AI setup.</span>';
-          pill.className = "pill pill-ai-cta pill-btn";
-          pill.textContent = "+ Optional AI";
           renderOnboardingBar("ollama_no_models");
           applyLocalAiAvailability(false);
         }
       } else {
         el.textContent = "No local LLM detected on localhost yet (Exact Math Mode works 100% without an LLM).";
-        pill.className = "pill pill-ai-cta pill-btn";
-        pill.textContent = "+ Optional AI";
         renderOnboardingBar("offline");
         applyLocalAiAvailability(false);
       }
@@ -3604,6 +3640,34 @@
         setViewMode(AGENT_VIEW_MODE === "agent" ? "classic" : "agent");
       });
     }
+    const topbarMenu = $("topbar-menu");
+    if (topbarMenu) {
+      topbarMenu.addEventListener("toggle", () => {
+        const pop = topbarMenu.querySelector(".topbar-menu-pop");
+        if (!pop) return;
+        pop.classList.toggle(
+          "align-left",
+          topbarMenu.open && topbarMenu.getBoundingClientRect().right < 185
+        );
+      });
+      topbarMenu.addEventListener("click", (e) => {
+        if (e.target && e.target.closest("button")) {
+          topbarMenu.removeAttribute("open");
+        }
+      });
+      document.addEventListener("click", (e) => {
+        if (topbarMenu.hasAttribute("open") && !topbarMenu.contains(e.target)) {
+          topbarMenu.removeAttribute("open");
+        }
+      });
+      document.addEventListener("keydown", (e) => {
+        if (e.key === "Escape" && topbarMenu.hasAttribute("open")) {
+          topbarMenu.removeAttribute("open");
+          const summary = topbarMenu.querySelector("summary");
+          if (summary) summary.focus();
+        }
+      });
+    }
     const newClientBtn = $("agent-btn-new-client");
     if (newClientBtn) {
       newClientBtn.addEventListener("click", () => {
@@ -4229,7 +4293,7 @@
         const el = $("setup-check-prompt");
         if (!el) return;
         if (await copyTextToClipboard(el.textContent || "")) {
-          showSetupResult("ok", "Copied 10-second Local Check prompt. Paste it into Claude Desktop.");
+          showSetupResult("ok", "Copied agent prompt. Paste it into Claude, Grok, Gemini, Cursor, or Codex.");
         } else {
           showSetupResult("info", "Select and copy the prompt box below.");
         }
@@ -4303,6 +4367,18 @@
         const mc = doc.mcp_command;
         STATE.lastMcpCommandLine = '"' + mc.command + '" ' + (mc.args || []).join(" ");
       }
+      const promptEl = $("setup-check-prompt");
+      if (promptEl) {
+        const mcpCmd = STATE.lastMcpCommandLine || "uvx localcpa mcp --profile full";
+        const dataLine = doc.data_dir ? "\nLocal data folder: " + doc.data_dir : "";
+        promptEl.textContent =
+          "I have LocalCPA installed on this computer to handle exact bookkeeping math, $0.00 bank tie-outs, tax lead sheets, and Excel workpapers locally.\n\n" +
+          "Connect to LocalCPA's local MCP server using:\n  " + mcpCmd + dataLine + "\n\n" +
+          "Once connected, confirm you see LocalCPA tools (like smb_list_workspaces) and tell me the local data folder path. " +
+          "If you are a web chat without local tool access, say so clearly and do not make up numbers. " +
+          "Start with the built-in fake Apex Plumbing Demo (or my policy-approved books), keep journal entries draft-only unless I explicitly approve posting, " +
+          "and never ask me to upload unconsented live client PII to cloud chat (IRC 7216).";
+      }
       const syncHtml = doc.cloud_sync_warning
         ? '<div class="banner banner-err mt-10">' + esc(doc.cloud_sync_warning) + "</div>"
         : '<div class="banner banner-ok mt-10">Local Vault Safe: <code>' + esc(doc.data_dir) + "</code> (not inside OneDrive/Dropbox/iCloud)</div>";
@@ -4325,17 +4401,17 @@
         const conflictNote = cd.conflict_detected
           ? " NOTE: Both Windows Store (MSIX) and legacy Roaming Claude folders exist; wiring the active MSIX config."
           : "";
-        const statusTxt = cd.has_local_cpa_entry
+        const statusTxt = cd.installed && cd.has_local_cpa_entry
           ? "Claude Desktop detected" + msixTag + " & LocalCPA connector is already configured at: " + cd.active_config_path
           : cd.installed
-            ? "Claude Desktop detected" + msixTag + " (config: " + cd.active_config_path + "). Click below to wire all 73 LocalCPA tools automatically."
-            : "Claude Desktop app not detected on this PC yet. Download it from claude.ai/download — or skip Claude and work 100% offline right here.";
+            ? "Claude Desktop detected" + msixTag + " (config: " + cd.active_config_path + "). Click below to wire LocalCPA automatically."
+            : cd.has_local_cpa_entry
+              ? "Claude Desktop app is not installed on this computer yet (connector config pre-saved at " + cd.active_config_path + "). Download it from claude.ai/download, or use Private Offline AI (Tab 1)."
+              : "Claude Desktop app is not installed on this computer yet. Download it from claude.ai/download — or use Private Offline AI (Tab 1) / work 100% without AI.";
         claudeEl.textContent = statusTxt + conflictNote + (cd.stale_command_warning ? " WARNING: " + cd.stale_command_warning : "");
       }
-      const btnStop = $("btn-stop-server");
-      if (btnStop && doc.allow_shutdown) {
-        btnStop.classList.remove("hidden");
-      }
+      STATE.allowShutdown = Boolean(doc && doc.allow_shutdown);
+      syncStopServerButtonVisibility();
       await loadLocalAiStatus();
     } catch (err) {
       sumEl.innerHTML = '<div class="banner banner-err">Diagnostics failed: ' + esc(err.message) + "</div>";
@@ -4465,9 +4541,9 @@
     if (llmBusy || voiceBusy) {
       btnEnable.disabled = true;
       if (st.state === "starting") {
-        btnEnable.textContent = "Starting Offline AI...";
+        btnEnable.textContent = "Starting Private Offline AI...";
       } else if (llmBusy) {
-        btnEnable.textContent = "Downloading Bundle... (" + Math.round(Number(st.percent || 0)) + "%)";
+        btnEnable.textContent = "Downloading Offline AI... (" + Math.round(Number(st.percent || 0)) + "%)";
       } else {
         btnEnable.textContent = "Downloading Voice Notes... (" + Math.round(Number((st.voice && st.voice.percent) || 0)) + "%)";
       }
@@ -4478,7 +4554,7 @@
     const wantVoice = Boolean(chkVoice && chkVoice.checked && st.voice && st.voice.engine_supported !== false);
     if (!wantLlm && !wantVoice) {
       btnEnable.disabled = true;
-      btnEnable.textContent = "Select At Least One Offline Feature Above";
+      btnEnable.textContent = "Check an Option Above to Download";
       return;
     }
 
@@ -4526,18 +4602,30 @@
     const llmRunning = st.state === "running";
     if ((!wantLlm || llmRunning) && voiceAlreadyReady) {
       btnEnable.disabled = true;
-      btnEnable.textContent = "Suggested Offline Bundle Ready";
+      btnEnable.textContent = wantLlm && wantVoice
+        ? "Offline AI + Voice Ready"
+        : wantLlm
+        ? "Private Offline AI Ready"
+        : "Offline Voice Notes Ready";
       return;
     }
 
     btnEnable.disabled = false;
     if (llmAlreadyReady && voiceAlreadyReady) {
-      btnEnable.textContent = "Start Offline Bundle (Already Downloaded)";
+      btnEnable.textContent = wantLlm && wantVoice
+        ? "Start Offline AI + Voice (Already Downloaded)"
+        : "Start Private Offline AI (Already Downloaded)";
     } else {
       const sizeLabel = downloadGb >= 1.0
         ? "~" + downloadGb.toFixed(1) + " GB"
         : "~" + Math.max(20, Math.round(downloadGb * 1024)) + " MB";
-      btnEnable.textContent = "Download Suggested Bundle (" + sizeLabel + ")";
+      if (wantLlm && wantVoice) {
+        btnEnable.textContent = "Enable Offline AI + Voice (" + sizeLabel + ")";
+      } else if (wantLlm) {
+        btnEnable.textContent = "Enable Private Offline AI (" + sizeLabel + ")";
+      } else {
+        btnEnable.textContent = "Install Offline Voice Notes (" + sizeLabel + ")";
+      }
     }
   }
 
@@ -4608,20 +4696,21 @@
       if (!_bundleDefaultsInitialized) {
         _bundleDefaultsInitialized = true;
         if (chkLlm) chkLlm.checked = !isLightMachine;
-        if (chkVoice) chkVoice.checked = voiceSupported;
+        // Voice notes are strictly opt-in unless already installed on this computer
+        if (chkVoice) chkVoice.checked = Boolean(voiceSupported && st.voice && st.voice.ready);
       }
 
       if (headlineEl) {
         if (rec.tier_id === "tier3_workstation_35b") {
-          headlineEl.textContent = "Suggested Bundle: Flagship 30B Accounting AI + Offline Voice Notes";
+          headlineEl.textContent = "Recommended for Your Computer: Workstation Offline Assistant";
         } else if (rec.tier_id === "tier2_office_box_14b") {
-          headlineEl.textContent = "Suggested Bundle: Pro 18B Accounting AI + Offline Voice Notes";
+          headlineEl.textContent = "Recommended for Your Computer: Pro Offline Assistant";
         } else if (rec.tier_id === "tier0_5_compact_4b") {
-          headlineEl.textContent = "Suggested Bundle: Compact 4B Accounting AI + Offline Voice Notes";
+          headlineEl.textContent = "Recommended for Your Computer: Fast Compact Offline Assistant";
         } else if (!isLightMachine) {
-          headlineEl.textContent = "Suggested Bundle: Standard Accounting AI + Offline Voice Notes";
+          headlineEl.textContent = "Recommended for Your Computer: Standard Offline Assistant";
         } else {
-          headlineEl.textContent = "Suggested Bundle for This PC: Exact Math + Offline Voice Notes";
+          headlineEl.textContent = "Recommended for Your Computer: Built-In Exact Math (No AI Download Needed)";
         }
       }
       if (llmLblEl) {
@@ -4630,12 +4719,12 @@
         const tSize = chosenTier ? " (~" + chosenTier.approx_size_gb + " GB)" : "";
         const lowRamNote = isLightMachine ? " — optional (16 GB+ memory recommended for fast replies)" : "";
         llmLblEl.innerHTML =
-          "<strong>" + esc(tName + tSize) + "</strong> — smart payee categorization &amp; read-only Q&amp;A" + esc(lowRamNote);
+          "<strong>" + esc(tName + tSize) + "</strong> — suggests categories for messy payees &amp; answers read-only questions" + esc(lowRamNote);
       }
 
       sumEl.textContent = isLightMachine
-        ? "We scanned your PC: built-in Exact Math ($0.00 tie-outs & tax exports) + lightweight Offline Voice Notes will run fast and lag-free here. Check the first box below only if you also want the compact 2.6 GB accounting model."
-        : (st.reason_plain_english || "Your computer is a great match for full private offline AI + voice notes.") + " Includes the built-in offline engine automatically.";
+        ? "Your computer has limited memory, so LocalCPA's built-in exact math ($0.00 tie-outs & tax exports) runs fastest without a large download. Check the first box below only if you want to try the compact 2.6 GB assistant, or use Tab 2 to connect Claude Desktop."
+        : (st.reason_plain_english || "Your computer can run LocalCPA's private offline accounting assistant smoothly.") + " Everything stays 100% on this computer once downloaded.";
 
       _refreshSuggestedBundleCta();
 
@@ -5081,10 +5170,17 @@
     try {
       const res = await api(endpoint, { acknowledge_cloud_egress: true });
       if (endpoint === "/api/setup/claude") {
-        showSetupResult(
-          "ok",
-          "Connected Claude Desktop (" + (res.config_path || "") + "). " + (res.restart_instruction || "Quit and reopen Claude Desktop.")
-        );
+        if (res.claude_desktop_installed === false) {
+          showSetupResult(
+            "warn",
+            "Saved LocalCPA connector config (" + (res.config_path || "") + "), but Claude Desktop app was not found on this computer yet. Install it from claude.ai/download and it will connect automatically."
+          );
+        } else {
+          showSetupResult(
+            "ok",
+            "Connected Claude Desktop (" + (res.config_path || "") + "). " + (res.restart_instruction || "Quit and reopen Claude Desktop.")
+          );
+        }
       } else {
         showSetupResult(
           "ok",
@@ -5102,32 +5198,41 @@
       const r = await fetch("/api/health", { credentials: "same-origin" });
       if (!r.ok) return;
       const h = await r.json();
-      const btnStop = $("btn-stop-server");
-      if (btnStop && h && h.allow_shutdown) {
-        btnStop.classList.remove("hidden");
-      }
+      STATE.allowShutdown = Boolean(h && h.allow_shutdown);
+      syncStopServerButtonVisibility();
     } catch (_e) {
       /* ignore */
     }
   }
 
+  window.addEventListener("pywebviewready", syncStopServerButtonVisibility);
+
   async function boot() {
     bindEvents();
+    syncStopServerButtonVisibility();
     updateClientVisibility();
-    await Promise.all([loadFirmOverview(), initCalcTab(), detectLlms(), checkDesktopShutdownSupport(), loadLocalAiStatus()]);
-    let savedSlug = "";
+    const firmPromise = loadFirmOverview();
+    const bgPromises = Promise.allSettled([initCalcTab(), detectLlms(), checkDesktopShutdownSupport(), loadLocalAiStatus()]);
     try {
-      savedSlug = sessionStorage.getItem("local_cpa_active_slug") || "";
-    } catch (_e) {
-      savedSlug = "";
+      await firmPromise;
+      let savedSlug = "";
+      try {
+        savedSlug = sessionStorage.getItem("local_cpa_active_slug") || "";
+      } catch (_e) {
+        savedSlug = "";
+      }
+      if (savedSlug && STATE.workspaces.some((w) => w.slug === savedSlug)) {
+        await selectWorkspace(savedSlug);
+      } else if (STATE.workspaces.some((w) => w.slug === "apex-plumbing-demo")) {
+        await selectWorkspace("apex-plumbing-demo");
+      } else if (STATE.workspaces.length === 1) {
+        await selectWorkspace(STATE.workspaces[0].slug);
+      }
+    } finally {
+      STATE.bootComplete = true;
+      updateClientVisibility();
     }
-    if (savedSlug && STATE.workspaces.some((w) => w.slug === savedSlug)) {
-      await selectWorkspace(savedSlug);
-    } else if (STATE.workspaces.some((w) => w.slug === "apex-plumbing-demo")) {
-      await selectWorkspace("apex-plumbing-demo");
-    } else if (STATE.workspaces.length === 1) {
-      await selectWorkspace(STATE.workspaces[0].slug);
-    }
+    await bgPromises;
   }
 
   document.addEventListener("DOMContentLoaded", boot);

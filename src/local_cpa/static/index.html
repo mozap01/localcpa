@@ -14,7 +14,7 @@
   <div class="topbar-left">
     <span class="brand">LocalCPA</span>
     <span class="subtitle">Small Business CPA Write-Up · GAAP · GASB · Tax</span>
-    <div class="workspace-switcher">
+    <div class="workspace-switcher hidden">
       <label class="sr-only" for="client-switcher">Active Client Workspace</label>
       <select id="client-switcher" aria-label="Active Client Workspace">
         <option value="">All Clients — Firm Dashboard</option>
@@ -23,50 +23,57 @@
     </div>
   </div>
   <div class="topbar-pills">
-    <span class="pill pill-ok">Offline · On This PC Only (IRC § 7216 Safe)</span>
-    <button type="button" class="pill pill-ai-cta pill-btn" id="pill-ai-status" data-open-offline-ai="1" title="Optional: scan this PC for a 1-click Private Offline AI bundle or connect Claude / Grok.">+ Optional AI</button>
-    <span class="pill pill-neutral" id="pill-chain-status">Firm View</span>
+    <span class="pill pill-ok" title="Offline · On This PC Only (IRC § 7216 Safe)">100% Offline</span>
+    <button type="button" class="pill pill-ai-cta pill-btn hidden" id="pill-ai-status" data-open-offline-ai="1" title="Manage Offline AI &amp; Voice Notes">Offline AI</button>
+    <span class="pill pill-neutral hidden" id="pill-chain-status">Firm View</span>
     <button type="button" class="btn-view-toggle btn-setup-cta" id="btn-open-setup">Setup &amp; Connections</button>
-    <button type="button" class="btn-view-toggle hidden" id="btn-stop-server">Stop LocalCPA</button>
-    <button type="button" class="btn-view-toggle" id="btn-toggle-theme">Dark Mode</button>
-    <button type="button" class="btn-view-toggle" id="btn-toggle-view-mode">Classic View</button>
+    <details class="topbar-menu" id="topbar-menu">
+      <summary class="btn topbar-menu-btn" aria-label="More options" title="More options">⋯</summary>
+      <div class="topbar-menu-pop">
+        <button type="button" class="topbar-menu-item" id="btn-toggle-theme">Dark Mode</button>
+        <button type="button" class="topbar-menu-item" id="btn-toggle-view-mode">Classic View</button>
+        <button type="button" class="topbar-menu-item hidden" id="btn-stop-server">Stop LocalCPA</button>
+      </div>
+    </details>
   </div>
 </header>
 
 <!-- AGENT-FIRST 2-PANE WORKSPACE (DEFAULT VIEW) -->
 <section id="agent-shell" class="agent-shell">
   <div id="agent-banner" class="banner hidden mb-10" role="status" aria-live="polite"></div>
-  <div id="agent-empty-state" class="agent-empty agent-empty-wide">
-    <h1>Start With Sample Books or Drop Your Bank CSV</h1>
-    <p>See reconciled statements, plain-English CPA review cards, and tax-ready lead sheets in seconds. Everything stays 100% on this computer (IRC § 7216-safe):</p>
+  <div id="agent-empty-state" class="agent-empty agent-empty-wide hidden">
+    <h1>Start With Sample Books or Drop Your Bank Statement</h1>
+    <p>Reconciled statements, plain-English CPA review cards, and tax-ready lead sheets — 100% on this computer (IRC § 7216-safe).</p>
 
-    <div class="mode-choice-grid" id="empty-ai-callout">
+    <div class="welcome-hero-grid">
       <div class="mode-choice-card mode-choice-featured">
-        <span class="paper-pill ok">Start Here · 0 MB · Instant</span>
-        <h3>1. Sample Books or Your CSV</h3>
-        <p class="hint">Open the 12-month sample business right away (8 tied-out statements, CPA review cards, and live Schedule C), or start a clean vault for your own bank CSV or PDF.</p>
+        <span class="paper-pill ok">Recommended First Step</span>
+        <h3>Try Sample Client</h3>
+        <p class="hint">Explore a full 12-month sample business (Apex Plumbing Demo) with 8 tied-out statements, plain-English CPA review cards, and live Schedule C &amp; 1099 workpapers.</p>
         <div class="btn-row mode-choice-actions">
           <button type="button" class="btn-pop" id="agent-btn-seed-demo" data-action="seed-demo">Load Sample Client (Apex Plumbing Demo)</button>
-          <button type="button" class="btn-pop-sec" id="agent-btn-new-client">+ Start My Own Books (CSV / PDF)</button>
         </div>
       </div>
 
       <div class="mode-choice-card">
-        <span class="paper-pill info" id="empty-ai-badge">Optional · 100% On This PC</span>
-        <h3 id="empty-ai-title">2. Private Local AI &amp; Voice</h3>
-        <p class="hint" id="empty-ai-desc">Zero cloud uploads (IRC § 7216-safe). Scan this PC anytime for a recommended 1-click offline AI + voice bundle.</p>
-        <button type="button" class="btn-pop-sec" id="empty-btn-open-ai" data-open-offline-ai="1">Scan My PC &amp; Get Bundle</button>
-      </div>
-
-      <div class="mode-choice-card">
-        <span class="paper-pill info">Optional · Use Existing AI</span>
-        <h3>3. Claude Desktop or Grok</h3>
-        <p class="hint">Already pay for Claude or use Grok? Connect LocalCPA's 73 exact-math accounting &amp; tax tools in one click (great for the sample client or per firm policy).</p>
-        <button type="button" class="btn-pop-sec" id="empty-btn-open-cloud-ai" data-open-cloud-ai="1">Connect Claude / Grok</button>
+        <span class="paper-pill info">Your Client Books</span>
+        <h3>Start My Own Books</h3>
+        <p class="hint">Import Chase, BofA, Amex, or Wells Fargo CSV or PDF statements with exact $0.00 tie-outs, clean double-entry books, and year-end tax exports on this computer.</p>
+        <div class="btn-row mode-choice-actions">
+          <button type="button" class="btn-pop-sec" id="agent-btn-new-client">+ Start My Own Books (CSV / PDF)</button>
+        </div>
       </div>
     </div>
 
-    <p class="hint">You can switch modes anytime from <strong>Setup &amp; Connections</strong> in the top bar. Hit a snag or a bank CSV format that didn't parse? <button type="button" class="link-btn" data-open-support="1">Help &amp; Feedback</button></p>
+    <div class="empty-ai-strip" id="empty-ai-callout">
+      <span class="empty-ai-strip-label">Optional AI add-ons (not required for bookkeeping or tax exports):</span>
+      <div class="empty-ai-strip-actions">
+        <button type="button" class="btn-pop-sec empty-ai-btn" id="empty-btn-open-ai" data-open-offline-ai="1"><span class="empty-ai-btn-label">Private Offline AI</span> <span class="paper-pill info" id="empty-ai-badge">Optional</span></button>
+        <button type="button" class="btn-pop-sec" id="empty-btn-open-cloud-ai" data-open-cloud-ai="1">Use With Claude, Grok, or Gemini</button>
+      </div>
+    </div>
+
+    <p class="hint empty-footer-hint">Switch options anytime in <strong>Setup &amp; Connections</strong> above. Bank statement didn't import cleanly? <button type="button" class="link-btn" data-open-support="1">Help &amp; Feedback</button></p>
   </div>
 
   <div id="agent-active-body" class="hidden">
@@ -1219,55 +1226,57 @@
   </div>
 </div>
 
-<!-- MODAL: SETUP & CONNECTIONS (GUIDED MODE CHOICE + MACHINE-SCANNED BUNDLE) -->
+<!-- MODAL: SETUP & CONNECTIONS (GUIDED MODE CHOICE + PLAIN-ENGLISH LOCAL AI) -->
 <div id="modal-setup" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="modal-setup-title">
   <div class="modal-card modal-wide">
     <div class="card-head">
-      <h2 id="modal-setup-title">How Would You Like to Use AI With LocalCPA?</h2>
+      <h2 id="modal-setup-title">Optional AI Setup &amp; Connections</h2>
       <button type="button" class="btn-close" data-close-modal="modal-setup" aria-label="Close">×</button>
     </div>
+    <p class="hint mb-12">Everything in LocalCPA (bank imports, $0.00 tie-outs, review cards, Excel &amp; tax exports) already works without AI. Turn on an option below only if you want automatic payee suggestions or Q&amp;A.</p>
 
     <div class="setup-mode-tabs mb-12" role="tablist" aria-label="AI Mode">
       <button type="button" class="setup-mode-tab active" id="tab-btn-mode-local" data-setup-mode="local" role="tab" aria-selected="true">
-        <strong>1. Truly Local on This PC</strong>
+        <strong>1. Private Offline AI (On This PC)</strong>
         <span>100% Offline · Zero Cloud · IRC § 7216 Safe</span>
       </button>
       <button type="button" class="setup-mode-tab" id="tab-btn-mode-cloud" data-setup-mode="cloud" role="tab" aria-selected="false">
-        <strong>2. Connect Claude or Grok</strong>
-        <span>Let Claude / Grok Use LocalCPA's 73 Tools</span>
+        <strong>2. Use With Claude, Grok, or Gemini (0 MB)</strong>
+        <span>Paste 1 Prompt Into Your AI Agent — Zero Model Download</span>
       </button>
     </div>
 
-    <!-- PANE 1: TRULY LOCAL (MACHINE SCAN + SUGGESTED BUNDLE) -->
+    <!-- PANE 1: TRULY LOCAL (PLAIN-ENGLISH 1-CLICK SETUP) -->
     <div id="setup-pane-local">
       <div class="card setup-card-primary mb-10" id="setup-offline-ai-card">
         <div class="setup-scan-box mb-12" id="setup-machine-scan-box">
-          <div class="setup-scan-label">Machine Scan</div>
-          <div class="setup-scan-value" id="setup-machine-scan-line">Scanning your computer's memory, processor, and free disk space...</div>
+          <div class="setup-scan-label">Your Computer</div>
+          <div class="setup-scan-value" id="setup-machine-scan-line">Checking your computer's memory and free disk space...</div>
         </div>
 
-        <h3 id="setup-bundle-headline">Suggested Offline Bundle for Your Computer</h3>
-        <p class="hint" id="setup-local-ai-summary">Checking the best offline setup for your machine...</p>
+        <h3 id="setup-bundle-headline">Recommended Offline Assistant for Your Computer</h3>
+        <p class="hint" id="setup-local-ai-summary">Checking the best private offline option for your computer...</p>
+        <p class="hint mb-10"><strong>How this works:</strong> Clicking below downloads one free, private AI helper file onto this computer (like a one-time app update). Once finished, it runs with Wi-Fi off, nothing is ever uploaded, and you can pause or remove it anytime.</p>
 
         <div class="setup-bundle-items mb-12" id="setup-bundle-items">
           <label class="inline-check setup-bundle-row" id="setup-bundle-llm-row">
             <input id="setup-bundle-include-llm" type="checkbox" checked />
-            <span id="setup-bundle-llm-label"><strong>Offline Accounting Assistant</strong> — smart payee categorization &amp; read-only Q&amp;A</span>
+            <span id="setup-bundle-llm-label"><strong>Offline Accounting Assistant</strong> — suggests categories for messy payees &amp; answers read-only questions</span>
           </label>
           <label class="inline-check setup-bundle-row" id="setup-bundle-voice-row">
-            <input id="setup-bundle-include-voice" type="checkbox" checked />
-            <span id="setup-bundle-voice-label"><strong>Offline Voice Notes</strong> — speak client questions, splits, or transcribe voice memos</span>
+            <input id="setup-bundle-include-voice" type="checkbox" />
+            <span id="setup-bundle-voice-label"><strong>Optional Add-On: Offline Voice Notes</strong> — dictate notes or transcribe client voicemails (skip if you prefer typing)</span>
             <span id="setup-voice-badge" class="badge-info">~322 MB</span>
           </label>
         </div>
 
         <label class="inline-check mb-12">
           <input id="setup-ack-local-download" type="checkbox" checked />
-          Allow LocalCPA to download &amp; verify this free offline bundle. Zero client data is ever uploaded.
+          Allow LocalCPA to download &amp; verify the selected offline file(s) onto this computer. Zero client data is ever uploaded.
         </label>
 
         <div class="btn-row">
-          <button type="button" class="btn btn-primary btn-bundle-cta" id="btn-setup-local-ai-enable">Download Suggested Bundle</button>
+          <button type="button" class="btn btn-primary btn-bundle-cta" id="btn-setup-local-ai-enable">Enable Private Offline AI</button>
           <button type="button" class="btn btn-sec hidden" id="btn-setup-local-ai-cancel">Pause Download</button>
           <button type="button" class="btn btn-sec hidden" id="btn-setup-local-ai-stop">Turn Off Offline AI</button>
         </div>
@@ -1340,34 +1349,39 @@
       </div>
     </div>
 
-    <!-- PANE 2: CONNECT CLAUDE DESKTOP / GROK / CODEX -->
+    <!-- PANE 2: USE WITH CLAUDE, GROK, GEMINI, CURSOR, OR CODEX -->
     <div id="setup-pane-cloud" class="hidden">
       <div class="banner banner-warn mb-10" role="note">
-        <strong>Privacy Note ("Local Hands, Cloud Brain"):</strong> Exploring with Claude or Grok on the built-in <strong>Apex Plumbing Demo</strong> (or dummy data) involves zero real client data! When connecting <strong>Claude, ChatGPT, or Grok</strong> to live client files, follow your firm's AI policy (paid tax preparers generally need signed <strong>Rev. Proc. 2013-14 / IRC § 7216</strong> taxpayer consent).
+        <strong>Privacy Note ("Local Hands, Cloud Brain"):</strong> Exploring with Claude, Grok, or Gemini on the built-in <strong>Apex Plumbing Demo</strong> (or your own books) involves zero client privacy risk. Paid tax preparers connecting cloud AI to live client files should follow firm policy (generally signed <strong>Rev. Proc. 2013-14 / IRC § 7216</strong> taxpayer consent).
       </div>
       <div class="card mb-10">
-        <h3>Connect Claude Desktop (1-Click — No Terminal or JSON)</h3>
-        <p class="hint">Use the installed <strong>Claude Desktop app</strong> — not <code>claude.ai</code> in Chrome (web chat cannot reach local files). LocalCPA does all exact cent-for-cent math locally while Claude drives the conversation.</p>
-        <div id="setup-claude-status" class="hint mb-10"></div>
-        <label class="inline-check mb-10">
-          <input id="setup-ack-cloud" type="checkbox" />
-          I understand Claude / Grok sends chat &amp; tool outputs to the AI provider's cloud (great for the Apex Plumbing Demo, dummy data, or policy/IRC § 7216-authorized work).
-        </label>
-        <div class="btn-row">
-          <button type="button" class="btn btn-primary" id="btn-setup-connect-claude">Connect Claude Desktop</button>
-          <button type="button" class="btn btn-sec" id="btn-setup-copy-grok">Copy Grok / MCP Command</button>
-          <button type="button" class="btn btn-sec" id="btn-setup-refresh">Re-Check</button>
+        <h3>Paste 1 Prompt Into Your AI Agent (Claude, Grok, Gemini, Cursor, Codex)</h3>
+        <p class="hint">Don't want to download a local model? Copy this prompt and paste it into your AI agent — it includes the exact LocalCPA command already installed on this computer and tells your agent to keep all math in LocalCPA's deterministic tools.</p>
+        <pre id="setup-check-prompt" class="code-out">I have LocalCPA installed on this computer to handle exact bookkeeping math, $0.00 bank tie-outs, tax lead sheets, and Excel workpapers locally.
+
+Connect to LocalCPA's local MCP server using:
+  uvx localcpa mcp --profile full
+
+Once connected, confirm you see LocalCPA tools (like smb_list_workspaces) and tell me the local data folder path. If you are a web chat without local tool access, say so clearly and do not make up numbers. Start with the built-in fake Apex Plumbing Demo (or my policy-approved books), keep journal entries draft-only unless I explicitly approve posting, and never ask me to upload unconsented live client PII to cloud chat (IRC 7216).</pre>
+        <div class="btn-row mt-10">
+          <button type="button" class="btn btn-primary" id="btn-setup-copy-prompt">Copy Prompt for Your AI Agent</button>
+          <button type="button" class="btn btn-sec" id="btn-setup-copy-grok">Copy Raw MCP Command</button>
         </div>
-        <details class="mt-10"><summary>Advanced: Claude Code (terminal users / IT only)</summary><div class="btn-row mt-10"><button type="button" class="btn btn-sec" id="btn-setup-claude-sandbox">Create Safe Claude Code Sandbox</button></div></details>
         <div id="setup-action-result" class="mt-10 hidden"></div>
       </div>
       <div class="card mb-10">
-        <h3>10-Second Check Prompt (Paste Into Claude or Grok After Connecting)</h3>
-        <p class="hint">Paste this to confirm your AI assistant is truly connected to LocalCPA on your computer:</p>
-        <pre id="setup-check-prompt" class="code-out">Before we look at any files, check whether you have LocalCPA tools connected (smb_list_workspaces or split_1099b_statement) and tell me the exact folder path on my PC where LocalCPA stores data. Do NOT make up an answer or create a web artifact. If you do not see LocalCPA tools, stop and tell me: "NOT CONNECTED — running in cloud-only mode."</pre>
-        <div class="btn-row mt-10">
-          <button type="button" class="btn btn-sec" id="btn-setup-copy-prompt">Copy Check Prompt</button>
+        <h3>1-Click Connect Claude Desktop App</h3>
+        <p class="hint">If you have the installed <strong>Claude Desktop app</strong> (not <code>claude.ai</code> in Chrome), LocalCPA can write its connector config automatically:</p>
+        <div id="setup-claude-status" class="hint mb-10"></div>
+        <label class="inline-check mb-10">
+          <input id="setup-ack-cloud" type="checkbox" />
+          I understand Claude / Grok / Gemini sends chat &amp; tool outputs to the AI provider's cloud (great for the Apex Plumbing Demo, your own books, or policy/IRC § 7216-authorized work).
+        </label>
+        <div class="btn-row">
+          <button type="button" class="btn btn-sec" id="btn-setup-connect-claude">Connect Claude Desktop</button>
+          <button type="button" class="btn btn-sec" id="btn-setup-refresh">Re-Check</button>
         </div>
+        <details class="mt-10"><summary>Advanced: Claude Code (terminal users / IT only)</summary><div class="btn-row mt-10"><button type="button" class="btn btn-sec" id="btn-setup-claude-sandbox">Create Safe Claude Code Sandbox</button></div></details>
       </div>
     </div>
 
