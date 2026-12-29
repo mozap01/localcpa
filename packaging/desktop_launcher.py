@@ -455,14 +455,15 @@ def _write_private_file(dest_path: Path, data: bytes) -> None:
         flags = os.O_WRONLY | os.O_CREAT | os.O_TRUNC
         fd = os.open(str(dest_path), flags, 0o600)
         try:
-            with os.fdopen(fd, "wb") as fh:
-                fh.write(data)
+            fh = os.fdopen(fd, "wb")
         except Exception:
             try:
                 os.close(fd)
             except OSError:
                 pass
             raise
+        with fh:
+            fh.write(data)
         try:
             os.chmod(dest_path, 0o600)
         except OSError:
@@ -510,6 +511,8 @@ class DesktopBridgeApi:
         self._max_bytes = int(max_bytes)
         self._session_token = session_token
         self._allowed_origin = _normalize_origin(allowed_origin) if allowed_origin else None
+        self._url_lock = threading.Lock()
+        self._dialog_lock = threading.Lock()
 
     def _attach_window(self, window: Any) -> None:
         self._window = window
@@ -531,7 +534,8 @@ class DesktopBridgeApi:
 
         if self._allowed_origin is not None and self._window is not None and hasattr(self._window, "get_current_url"):
             try:
-                current_url = self._window.get_current_url()
+                with self._url_lock:
+                    current_url = self._window.get_current_url()
             except Exception:
                 current_url = None
             if not isinstance(current_url, str) or _normalize_origin(current_url) != self._allowed_origin:
@@ -539,11 +543,67 @@ class DesktopBridgeApi:
 
         return None
 
+    def _invoke_save_dialog(
+        self,
+        dialog_type: Any,
+        *,
+        directory: str,
+        save_filename: str,
+        file_types: Tuple[str, ...],
+    ) -> Any:
+        """
+        Invoke `window.create_file_dialog(...)`, marshaling onto the WinForms STA UI thread
+        on Windows when called from a background MTA worker thread (`InvokeRequired == True`).
+        """
+        def _call_dialog() -> Any:
+            assert self._window is not None
+            return self._window.create_file_dialog(
+                dialog_type,
+                directory=directory,
+                save_filename=save_filename,
+                file_types=file_types,
+            )
+
+        if sys.platform == "win32":
+            win_uid = getattr(self._window, "uid", None)
+            if win_uid is not None:
+                form = None
+                try:
+                    winforms_mod = importlib.import_module("webview.platforms.winforms")
+                    browser_view = getattr(winforms_mod, "BrowserView", None)
+                    instances = getattr(browser_view, "instances", None)
+                    if instances is not None and hasattr(instances, "get"):
+                        form = instances.get(win_uid)
+                except Exception:
+                    form = None
+                if form is not None and bool(getattr(form, "InvokeRequired", False)):
+                    system_mod = importlib.import_module("System")
+                    func_cls = getattr(system_mod, "Func")
+                    obj_cls = getattr(system_mod, "Object")
+                    box: Dict[str, Any] = {}
+
+                    def _sta_run() -> Any:
+                        try:
+                            box["result"] = _call_dialog()
+                        except BaseException as exc:
+                            box["error"] = exc
+                        return None
+
+                    delegate = func_cls[obj_cls](_sta_run)
+                    invoked_ret = form.Invoke(delegate)
+                    if "error" in box:
+                        raise box["error"]
+                    if "result" in box:
+                        return box["result"]
+                    return invoked_ret
+
+        return _call_dialog()
+
     def ping(self) -> Dict[str, Any]:
         return {"ok": True, "native": True, "version": __version__}
 
-    def save_base64_file(self, filename: str, base64_data: str, token: str = "") -> Dict[str, Any]:
-        """Open a native OS Save dialog and write decoded base64 bytes to the chosen path."""
+    def save_raw_bytes(self, filename: str, raw_bytes: bytes, token: str = "") -> Dict[str, Any]:
+        """Open a native OS Save dialog and write raw bytes to the chosen path."""
         auth_err = self._verify_caller(token)
         if auth_err is not None:
             return {"ok": False, "saved": False, "error": auth_err}
@@ -551,6 +611,70 @@ class DesktopBridgeApi:
         safe_name = sanitize_download_filename(filename)
         if self._window is None or not hasattr(self._window, "create_file_dialog"):
             return {"ok": False, "saved": False, "error": "Desktop window is not ready."}
+        if not isinstance(raw_bytes, (bytes, bytearray)) or len(raw_bytes) == 0:
+            return {"ok": False, "saved": False, "error": "Missing file payload."}
+        if len(raw_bytes) > self._max_bytes:
+            return {
+                "ok": False,
+                "saved": False,
+                "error": f"File exceeds maximum native save size ({self._max_bytes // (1024 * 1024)} MiB).",
+            }
+
+        if not self._dialog_lock.acquire(blocking=False):
+            return {
+                "ok": False,
+                "saved": False,
+                "busy": True,
+                "error": "A Save dialog is already open.",
+            }
+
+        try:
+            try:
+                chosen = self._invoke_save_dialog(
+                    self._resolve_save_dialog_type(),
+                    directory=_default_save_directory(),
+                    save_filename=safe_name,
+                    file_types=_file_types_for_filename(safe_name),
+                )
+            except Exception as exc:
+                return {"ok": False, "saved": False, "error": f"Save dialog failed: {exc}"}
+
+            if isinstance(chosen, (list, tuple)):
+                dest_str = str(chosen[0]) if chosen else ""
+            elif isinstance(chosen, str):
+                dest_str = chosen
+            else:
+                dest_str = ""
+
+            dest_str = dest_str.strip()
+            if not dest_str:
+                return {"ok": True, "saved": False, "cancelled": True, "filename": safe_name}
+
+            dest_path = Path(dest_str)
+            if dest_path.is_dir():
+                return {"ok": False, "saved": False, "error": "Selected destination is a directory."}
+            try:
+                _write_private_file(dest_path, bytes(raw_bytes))
+            except OSError as exc:
+                return {"ok": False, "saved": False, "error": f"Could not write file: {exc}"}
+
+            return {
+                "ok": True,
+                "saved": True,
+                "cancelled": False,
+                "path": str(dest_path),
+                "filename": dest_path.name,
+                "bytes": len(raw_bytes),
+            }
+        finally:
+            self._dialog_lock.release()
+
+    def save_base64_file(self, filename: str, base64_data: str, token: str = "") -> Dict[str, Any]:
+        """Open a native OS Save dialog and write decoded base64 bytes to the chosen path."""
+        auth_err = self._verify_caller(token)
+        if auth_err is not None:
+            return {"ok": False, "saved": False, "error": auth_err}
+
         if not isinstance(base64_data, str) or not base64_data.strip():
             return {"ok": False, "saved": False, "error": "Missing base64 file payload."}
 
@@ -569,50 +693,7 @@ class DesktopBridgeApi:
         except (binascii.Error, ValueError):
             return {"ok": False, "saved": False, "error": "Invalid base64 file payload."}
 
-        if len(raw_bytes) > self._max_bytes:
-            return {
-                "ok": False,
-                "saved": False,
-                "error": f"File exceeds maximum native save size ({self._max_bytes // (1024 * 1024)} MiB).",
-            }
-
-        try:
-            chosen = self._window.create_file_dialog(
-                self._resolve_save_dialog_type(),
-                directory=_default_save_directory(),
-                save_filename=safe_name,
-                file_types=_file_types_for_filename(safe_name),
-            )
-        except Exception as exc:
-            return {"ok": False, "saved": False, "error": f"Save dialog failed: {exc}"}
-
-        if isinstance(chosen, (list, tuple)):
-            dest_str = str(chosen[0]) if chosen else ""
-        elif isinstance(chosen, str):
-            dest_str = chosen
-        else:
-            dest_str = ""
-
-        dest_str = dest_str.strip()
-        if not dest_str:
-            return {"ok": True, "saved": False, "cancelled": True, "filename": safe_name}
-
-        dest_path = Path(dest_str)
-        if dest_path.is_dir():
-            return {"ok": False, "saved": False, "error": "Selected destination is a directory."}
-        try:
-            _write_private_file(dest_path, raw_bytes)
-        except OSError as exc:
-            return {"ok": False, "saved": False, "error": f"Could not write file: {exc}"}
-
-        return {
-            "ok": True,
-            "saved": True,
-            "cancelled": False,
-            "path": str(dest_path),
-            "filename": dest_path.name,
-            "bytes": len(raw_bytes),
-        }
+        return self.save_raw_bytes(filename, raw_bytes, token=token)
 
     def save_file(self, filename: str, base64_data: str, token: str = "") -> Dict[str, Any]:
         """Alias for `save_base64_file`."""
@@ -706,6 +787,9 @@ def _run_native_window(
         text_select=True,
     )
     api._attach_window(window)
+    # Expose strict-CSP-safe loopback save handler so native save dialogs work even when
+    # `script-src 'self'` blocks pywebview's internal `new Function()` JS bridge creation.
+    srv.native_save_handler = api.save_raw_bytes
     if window is not None and hasattr(window, "expose"):
         window.expose(*api._build_exposed_functions())
 
@@ -761,6 +845,7 @@ def _run_native_window(
             flush=True,
         )
         fallback_active = True
+        srv.native_save_handler = None
         closing.set()
         srv.shutdown = orig_srv_shutdown
         edge_proc = _open_windows_edge_app_or_browser(

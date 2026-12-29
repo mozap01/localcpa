@@ -208,8 +208,8 @@ MODEL_TIERS: Tuple[ModelTierSpec, ...] = (
     ),
     ModelTierSpec(
         tier_id="tier0_5_compact_4b",
-        display_name="LocalCPA Assistant (Compact 4B)",
-        plain_english_label="Best for 8–12 GB Office Laptops or 4–6 GB GPU PCs · 2.6 GB compact model (295/336 core, 98/100 calc)",
+        display_name="LocalCPA Assistant (Compact)",
+        plain_english_label="Best for 8–12 GB office laptops · Fast, lightweight 2.6 GB download · 100% offline",
         repo_id="mzeidan/LocalCPA-Qwen3.5-4B-v0.1-GGUF",
         filename="LocalCPA-Qwen3.5-4B-v0.1-UD-Tacita-SeqGPTQ-d10.gguf",
         size_bytes=2836617824,
@@ -225,7 +225,7 @@ MODEL_TIERS: Tuple[ModelTierSpec, ...] = (
     ModelTierSpec(
         tier_id="tier1_laptop_8b",
         display_name="LocalCPA Assistant (Standard)",
-        plain_english_label="Best for 16 GB Mac or 8 GB+ GPU / 16 GB+ Windows PC · Fast & 100% offline (318/336 core, 70/70 MessyDocs)",
+        plain_english_label="Best for 16 GB Mac or 16 GB+ Windows PC · Fast everyday bookkeeping assistant · 100% offline",
         repo_id="mzeidan/LocalCPA-Qwen3.5-9B-v0.3.5-GGUF",
         filename="LocalCPA-Qwen3.5-9B-v0.3.5-UD-Tacita-SeqGPTQ-d10.gguf",
         size_bytes=5669083072,
@@ -240,8 +240,8 @@ MODEL_TIERS: Tuple[ModelTierSpec, ...] = (
     ),
     ModelTierSpec(
         tier_id="tier2_office_box_14b",
-        display_name="LocalCPA Assistant (Pro 18B MoE)",
-        plain_english_label="Best for 24–36 GB Mac Mini/Pro or 16 GB RTX PC · Qwen3.6 18B-A3B MoE (321/336 core, 70/70 MessyDocs)",
+        display_name="LocalCPA Assistant (Pro)",
+        plain_english_label="Best for 24–36 GB Mac or high-memory PC · Deeper multi-document review · 100% offline",
         repo_id="mzeidan/LocalCPA-Qwen3.6-18B-A3B-v0.2-GGUF",
         filename="LocalCPA-Qwen3.6-18B-A3B-v0.2-E128-UD-Tacita-v3-Q4_K_XL.gguf",
         size_bytes=11512969568,
@@ -256,8 +256,8 @@ MODEL_TIERS: Tuple[ModelTierSpec, ...] = (
     ),
     ModelTierSpec(
         tier_id="tier3_workstation_35b",
-        display_name="LocalCPA Assistant (Flagship 30B Muse-Glimmer)",
-        plain_english_label="Best for 48–128 GB Mac Studio or 24–32 GB RTX Workstation · 30B flagship (324/336 strict · 326/336 core, 24/24 TaxBench)",
+        display_name="LocalCPA Assistant (Flagship)",
+        plain_english_label="Best for 48 GB+ Mac Studio or pro workstation · Highest accuracy for complex tax & audit review · 100% offline",
         repo_id="mzeidan/LocalCPA-Muse-Glimmer-1.5-30B-v0.2-GGUF",
         filename="LocalCPA-Muse-Glimmer-1.5-30B-v0.2-UD-Q4_K_XL.gguf",
         size_bytes=17699185216,
@@ -451,7 +451,7 @@ def recommend_tier(hw: HardwareProfile, *, disk_headroom_gb: float = 4.0) -> Run
             n_gpu_layers=999,
             reason_plain_english=(
                 f"Your workstation ({hw.total_ram_gb:.0f} GB memory) is ready for the "
-                f"Flagship 30B Muse-Glimmer offline accounting assistant (~{tier3.approx_size_gb:.1f} GB one-time download)."
+                f"Flagship offline accounting assistant (~{tier3.approx_size_gb:.1f} GB one-time download)."
             ),
         )
 
@@ -467,7 +467,7 @@ def recommend_tier(hw: HardwareProfile, *, disk_headroom_gb: float = 4.0) -> Run
             n_gpu_layers=999,
             reason_plain_english=(
                 f"Your computer ({hw.total_ram_gb:.0f} GB memory) is ready for the "
-                f"Pro 18B MoE offline accounting assistant (~{tier2.approx_size_gb:.1f} GB one-time download)."
+                f"Pro offline accounting assistant (~{tier2.approx_size_gb:.1f} GB one-time download)."
             ),
         )
 
@@ -501,7 +501,7 @@ def recommend_tier(hw: HardwareProfile, *, disk_headroom_gb: float = 4.0) -> Run
             n_gpu_layers=999,
             reason_plain_english=(
                 f"Your computer ({hw.total_ram_gb:.0f} GB memory) fits the "
-                f"Compact 4B offline accounting assistant (~{tier0_5.approx_size_gb:.1f} GB one-time download)."
+                f"Compact offline accounting assistant (~{tier0_5.approx_size_gb:.1f} GB one-time download)."
             ),
         )
 
@@ -607,7 +607,7 @@ def _friendly_download_error(exc: BaseException) -> str:
     if isinstance(exc, (urllib.error.URLError, TimeoutError, ConnectionError)) or "urlopen error" in low:
         return (
             "Could not reach the download server — please check your internet connection and click "
-            "Download Suggested Bundle to resume where it left off."
+            "Enable Private Offline AI to resume where it left off."
         )
     return msg
 
@@ -728,7 +728,7 @@ def _download_via_os_curl_resumable(
                         proc.wait(timeout=3)
                     except subprocess.TimeoutExpired:
                         proc.kill()
-                    raise RuntimeError("Download paused — click Download Suggested Bundle anytime to resume.")
+                    raise RuntimeError("Download paused — click Enable Private Offline AI anytime to resume.")
                 if progress_cb and part_path.exists():
                     cur_sz = part_path.stat().st_size
                     progress_cb(cur_sz, max(size_bytes, cur_sz))
@@ -860,7 +860,7 @@ def _download_verified_file_resumable(
             with part_path.open(mode) as out:
                 while True:
                     if cancel_event is not None and cancel_event.is_set():
-                        raise RuntimeError("Download paused — click Turn On again anytime to resume where it left off.")
+                        raise RuntimeError("Download paused — click Enable Private Offline AI anytime to resume where it left off.")
                     chunk = resp.read(1024 * 1024)
                     if not chunk:
                         break
@@ -1061,7 +1061,7 @@ def find_free_loopback_port(preferred: int = DEFAULT_MANAGED_PORT) -> int:
                 return int(s.getsockname()[1])
             except OSError:
                 continue
-    raise RuntimeError("No free loopback port available on 127.0.0.1.")
+    raise RuntimeError("No free local port available on this computer.")
 
 
 def build_llama_server_command(
@@ -1123,7 +1123,127 @@ class LocalAIRuntimeManager:
         self._proc: Optional[subprocess.Popen[bytes]] = None
         self._worker: Optional[threading.Thread] = None
         self._cancel = threading.Event()
+        self._pref_path = self.runtime_dir / "local_ai_pref.json"
+        self._verified_path = self.runtime_dir / "local_ai_verified.json"
+        self._server_log_path = self.runtime_dir / "llama_server.log"
         atexit.register(self.stop)
+
+    def _read_verified_receipts(self) -> Dict[str, Dict[str, object]]:
+        try:
+            if not self._verified_path.is_file():
+                return {}
+            raw = json.loads(self._verified_path.read_text(encoding="utf-8"))
+            return raw if isinstance(raw, dict) else {}
+        except Exception:
+            return {}
+
+    def _write_verified_receipt(self, model_path: Path, sha256: str) -> None:
+        try:
+            st = model_path.stat()
+            receipts = self._read_verified_receipts()
+            receipts[model_path.name] = {
+                "filename": model_path.name,
+                "size": int(st.st_size),
+                "mtime_ns": int(st.st_mtime_ns),
+                "sha256": sha256.lower(),
+            }
+            self.runtime_dir.mkdir(parents=True, exist_ok=True)
+            self._verified_path.write_text(json.dumps(receipts, sort_keys=True), encoding="utf-8")
+            if os.name == "posix":
+                try:
+                    os.chmod(self._verified_path, 0o600)
+                except OSError:
+                    pass
+        except OSError:
+            pass
+
+    def _is_model_verified(self, model_path: Path, expected_sha256: str) -> bool:
+        if not expected_sha256 or not model_path.is_file():
+            return False
+        exp = expected_sha256.lower()
+        try:
+            st = model_path.stat()
+        except OSError:
+            return False
+        receipts = self._read_verified_receipts()
+        rec = receipts.get(model_path.name)
+        if (
+            isinstance(rec, dict)
+            and rec.get("size") == int(st.st_size)
+            and rec.get("mtime_ns") == int(st.st_mtime_ns)
+            and str(rec.get("sha256") or "").lower() == exp
+        ):
+            return True
+        actual = _sha256_file(model_path).lower()
+        if actual == exp:
+            self._write_verified_receipt(model_path, actual)
+            return True
+        return False
+
+    def _diagnose_server_exit(self, returncode: Optional[int]) -> str:
+        tail = ""
+        try:
+            if self._server_log_path.is_file():
+                with self._server_log_path.open("rb") as lf:
+                    lf.seek(0, os.SEEK_END)
+                    sz = lf.tell()
+                    lf.seek(max(0, sz - 4096))
+                    tail = lf.read(4096).decode("utf-8", errors="replace").strip()
+        except OSError:
+            tail = ""
+        low = tail.lower()
+        if any(k in low for k in ("out of memory", "failed to allocate", "cudamalloc", "oom", "not enough memory")):
+            return (
+                "Offline AI could not start because this computer does not have enough free memory for this assistant. "
+                "Try closing other apps or choosing a smaller assistant."
+            )
+        if any(k in low for k in ("failed to load model", "invalid gguf", "not a gguf", "unknown model architecture")):
+            return (
+                "Offline AI could not open the downloaded model file. It may be incomplete or unsupported — "
+                "try downloading it again."
+            )
+        if any(k in low for k in ("address already in use", "failed to bind")):
+            return (
+                "Offline AI could not start because its local port was busy. "
+                "Click Enable Private Offline AI to try again."
+            )
+        lines = [ln.strip() for ln in tail.splitlines() if ln.strip()]
+        snippet = lines[-1][:200] if lines else ""
+        if snippet:
+            return f"Offline AI engine exited early (code {returncode}): {snippet}"
+        return f"Offline AI engine exited early (code {returncode})."
+
+    def _read_pref(self) -> Optional[Dict[str, object]]:
+        try:
+            if not self._pref_path.is_file():
+                return None
+            raw = json.loads(self._pref_path.read_text(encoding="utf-8"))
+            return raw if isinstance(raw, dict) else None
+        except Exception:
+            return None
+
+    def _write_pref(
+        self,
+        *,
+        auto_start: bool,
+        tier_id: str = "",
+        custom_filename: str = "",
+    ) -> None:
+        try:
+            self.runtime_dir.mkdir(parents=True, exist_ok=True)
+            payload = {
+                "auto_start": bool(auto_start),
+                "tier_id": str(tier_id or ""),
+                "custom_filename": str(custom_filename or ""),
+            }
+            self._pref_path.write_text(json.dumps(payload, sort_keys=True), encoding="utf-8")
+            if os.name == "posix":
+                try:
+                    os.chmod(self._pref_path, 0o600)
+                except OSError:
+                    pass
+        except OSError:
+            pass
 
     def _health_check(self, port: int, timeout: float = 1.0) -> bool:
         if port <= 0:
@@ -1153,6 +1273,21 @@ class LocalAIRuntimeManager:
             msg = self._message
             base_url = f"http://{DEFAULT_BIND_HOST}:{self._port}/v1" if (state == "running" and self._port > 0) else ""
             active_model = self._active_model_name
+        pref = self._read_pref()
+        pref_auto = pref.get("auto_start") if isinstance(pref, dict) else None
+        pref_tier = str(pref.get("tier_id") or "") if isinstance(pref, dict) else ""
+        pref_custom = str(pref.get("custom_filename") or "") if isinstance(pref, dict) else ""
+        rec_downloaded = any(m["filename"] == rec.tier.filename for m in installed)
+        if not pref_tier and not pref_custom and not rec_downloaded and installed:
+            pref_custom = str(installed[0]["filename"])
+        # If engine + model are already downloaded inside LocalCPA's managed dir and the user
+        # hasn't explicitly turned Offline AI off, auto-start it cleanly on relaunch.
+        auto_start_ready = bool(
+            state == "idle"
+            and bin_path is not None
+            and len(installed) > 0
+            and (pref_auto is True or pref_auto is None)
+        )
         return {
             "state": state,
             "message": msg,
@@ -1161,6 +1296,9 @@ class LocalAIRuntimeManager:
             "percent": pct,
             "base_url": base_url,
             "active_model": active_model,
+            "auto_start_ready": auto_start_ready,
+            "auto_start_tier_id": pref_tier,
+            "auto_start_custom_filename": pref_custom,
             "engine_installed": bin_path is not None,
             "engine_path": str(bin_path) if bin_path else None,
             "engine_auto_install_available": bool(bin_path is not None or eng_spec is not None),
@@ -1226,6 +1364,9 @@ class LocalAIRuntimeManager:
 
         custom_path: Optional[Path] = None
         chosen: ModelTierSpec = rec.tier
+        if not custom_filename and isinstance(tier_id, str) and tier_id.startswith("custom:"):
+            custom_filename = tier_id[len("custom:"):]
+            tier_id = None
         if custom_filename:
             safe_custom = Path(custom_filename).name
             if not safe_custom.lower().endswith(".gguf"):
@@ -1292,7 +1433,7 @@ class LocalAIRuntimeManager:
             self._message = (
                 f"Preparing one-time offline AI setup (~{total_dl_bytes / (1024 ** 3):.2f} GB)..."
                 if (needs_engine or needs_model_download)
-                else f"Starting {chosen.display_name} locally on 127.0.0.1..."
+                else f"Starting {chosen.display_name} privately on this computer..."
             )
             self._bytes_done = 0
             self._bytes_total = max(1, total_dl_bytes)
@@ -1345,14 +1486,12 @@ class LocalAIRuntimeManager:
         try:
             bin_path = find_llama_server_binary(self.data_dir)
             eng_offset = 0
-            model_exists = (
+            existing_model = self.models_dir / Path(spec.filename).name if spec.filename else self.models_dir
+            model_verified = (
                 custom_path is not None
-                or (
-                    (self.models_dir / Path(spec.filename).name).is_file()
-                    and _sha256_file(self.models_dir / Path(spec.filename).name).lower() == spec.expected_sha256.lower()
-                )
+                or self._is_model_verified(existing_model, spec.expected_sha256)
             )
-            planned_model_bytes = 0 if model_exists else spec.size_bytes
+            planned_model_bytes = 0 if model_verified else spec.size_bytes
 
             if bin_path is None and eng_spec is not None:
                 eng_offset = eng_spec.size_bytes
@@ -1378,31 +1517,31 @@ class LocalAIRuntimeManager:
 
             if custom_path is not None:
                 model_path = custom_path
+            elif model_verified:
+                model_path = existing_model
             else:
-                existing_model = self.models_dir / Path(spec.filename).name
-                if existing_model.is_file() and _sha256_file(existing_model).lower() == spec.expected_sha256.lower():
-                    model_path = existing_model
-                else:
-                    def _on_mod(done: int, total: int) -> None:
-                        comb_done = eng_offset + done
-                        comb_tot = max(1, eng_offset + total)
-                        with self._lock:
-                            self._bytes_done = comb_done
-                            self._bytes_total = comb_tot
-                            pct = 100.0 * comb_done / comb_tot
-                            step_lbl = "Step 2/2 — " if eng_offset > 0 else ""
-                            self._message = (
-                                f"{step_lbl}Downloading {spec.display_name}: "
-                                f"{done / (1024 ** 3):.2f} / {total / (1024 ** 3):.2f} GB ({pct:.0f}%)"
-                            )
+                def _on_mod(done: int, total: int) -> None:
+                    comb_done = eng_offset + done
+                    comb_tot = max(1, eng_offset + total)
+                    with self._lock:
+                        self._bytes_done = comb_done
+                        self._bytes_total = comb_tot
+                        pct = 100.0 * comb_done / comb_tot
+                        step_lbl = "Step 2/2 — " if eng_offset > 0 else ""
+                        self._message = (
+                            f"{step_lbl}Downloading {spec.display_name}: "
+                            f"{done / (1024 ** 3):.2f} / {total / (1024 ** 3):.2f} GB ({pct:.0f}%)"
+                        )
 
-                    model_path = download_model_resumable(
-                        spec,
-                        self.models_dir,
-                        consent_download=consent_download,
-                        progress_cb=_on_mod,
-                        cancel_event=self._cancel,
-                    )
+                model_path = download_model_resumable(
+                    spec,
+                    self.models_dir,
+                    consent_download=consent_download,
+                    progress_cb=_on_mod,
+                    cancel_event=self._cancel,
+                )
+                if spec.expected_sha256:
+                    self._write_verified_receipt(model_path, spec.expected_sha256)
 
             if bin_path is None:
                 bin_path = find_llama_server_binary(self.data_dir)
@@ -1416,6 +1555,7 @@ class LocalAIRuntimeManager:
                 return
 
             self.stop(keep_state=True)
+            self._cancel.clear()
             with self._lock:
                 self._state = "starting"
                 self._message = f"Starting {spec.display_name} privately on your computer..."
@@ -1437,13 +1577,31 @@ class LocalAIRuntimeManager:
             for k in ("HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "http_proxy", "https_proxy", "all_proxy"):
                 env.pop(k, None)
             env["NO_PROXY"] = "127.0.0.1,localhost"
-            proc = subprocess.Popen(
-                cmd,
-                env=env,
-                stdout=subprocess.DEVNULL,
-                stderr=subprocess.STDOUT,
-                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
-            )
+            log_fh = None
+            try:
+                self.runtime_dir.mkdir(parents=True, exist_ok=True)
+                log_fh = self._server_log_path.open("wb")
+                if os.name == "posix":
+                    try:
+                        os.chmod(self._server_log_path, 0o600)
+                    except OSError:
+                        pass
+            except OSError:
+                log_fh = None
+            try:
+                proc = subprocess.Popen(
+                    cmd,
+                    env=env,
+                    stdout=subprocess.DEVNULL,
+                    stderr=log_fh if log_fh is not None else subprocess.DEVNULL,
+                    creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+                )
+            finally:
+                if log_fh is not None:
+                    try:
+                        log_fh.close()
+                    except OSError:
+                        pass
             with self._lock:
                 self._proc = proc
                 self._port = port
@@ -1451,11 +1609,21 @@ class LocalAIRuntimeManager:
             deadline = time.monotonic() + 60.0
             while time.monotonic() < deadline:
                 if proc.poll() is not None:
-                    raise RuntimeError(f"Offline AI engine exited early (code {proc.returncode}).")
+                    raise RuntimeError(self._diagnose_server_exit(proc.returncode))
                 if self._health_check(port):
                     with self._lock:
                         self._state = "running"
                         self._message = f"Private Offline AI is ON ({spec.display_name} · Zero uploads)."
+                    is_custom = bool(
+                        custom_path is not None
+                        or spec.tier_id.startswith("custom:")
+                        or spec.tier_id == "custom_local_gguf"
+                    )
+                    self._write_pref(
+                        auto_start=True,
+                        tier_id="" if is_custom else spec.tier_id,
+                        custom_filename=spec.filename if is_custom else "",
+                    )
                     return
                 time.sleep(0.35)
             raise TimeoutError("Offline AI engine took too long to finish loading.")
@@ -1471,11 +1639,13 @@ class LocalAIRuntimeManager:
         with self._lock:
             if self._state == "downloading":
                 self._state = "stopped"
-                self._message = "Download paused — click Turn On again anytime to resume where it left off."
+                self._message = "Download paused — click Enable Private Offline AI anytime to resume where it left off."
             return {"ok": True, "state": self._state, "message": self._message}
 
-    def stop(self, *, keep_state: bool = False) -> Dict[str, object]:
+    def stop(self, *, keep_state: bool = False, user_requested: bool = False) -> Dict[str, object]:
         self._cancel.set()
+        if user_requested:
+            self._write_pref(auto_start=False)
         with self._lock:
             proc = self._proc
             self._proc = None

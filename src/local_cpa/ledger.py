@@ -27,7 +27,7 @@ import os
 import re
 import sqlite3
 import urllib.parse
-from decimal import Decimal, ROUND_HALF_UP
+from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
@@ -506,7 +506,17 @@ def _utc_now_iso() -> str:
 def to_cents(val: Any) -> int:
     if isinstance(val, bool):
         raise ValueError("Boolean is not a valid monetary amount")
-    d = Decimal(str(val).replace("$", "").replace(",", "").strip())
+    if val is None:
+        raise ValueError(f"Invalid dollar amount: {val!r}")
+    cleaned = str(val).replace("$", "").replace(",", "").strip()
+    if not cleaned:
+        raise ValueError(f"Invalid dollar amount: {val!r}")
+    try:
+        d = Decimal(cleaned)
+    except (InvalidOperation, ValueError) as exc:
+        raise ValueError(f"Invalid dollar amount: {val!r}") from exc
+    if not d.is_finite():
+        raise ValueError(f"Invalid dollar amount: {val!r}")
     return int((d * Decimal("100")).quantize(Decimal("1"), rounding=ROUND_HALF_UP))
 
 

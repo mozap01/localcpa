@@ -28,6 +28,8 @@ from typing import Any, Dict, List, Optional, Sequence, Tuple
 from .csv_formats import (
     enrich_and_filter_row,
     list_bank_csv_presets,
+    normalize_csv_line_endings,
+    normalize_money_cell,
     preprocess_bank_csv,
     resolve_type_indicator_sign,
 )
@@ -101,7 +103,7 @@ def _decode_csv_bytes(csv_bytes: bytes) -> str:
             text = bytes(csv_bytes).decode("cp1252")
         except UnicodeDecodeError as exc:
             raise ValueError("Unable to decode CSV bytes as UTF-8 or CP1252.") from exc
-    text = text.lstrip("\ufeff")
+    text = normalize_csv_line_endings(text)
     if not text.strip():
         raise ValueError("CSV content is empty.")
     return text
@@ -358,7 +360,7 @@ def _parse_csv_rows(
     csv_preset: str = "auto",
 ) -> Tuple[List[Dict[str, Any]], Dict[str, str], Dict[str, Any]]:
     prep = preprocess_bank_csv(
-        csv_text,
+        normalize_csv_line_endings(csv_text),
         preset=csv_preset,
         account_sign_convention=sign_convention,
         has_custom_map=bool(explicit_map),
@@ -368,8 +370,15 @@ def _parse_csv_rows(
     eff_sign = prep["effective_sign_convention"]
     row_offset = int(prep.get("header_row_offset", 0))
 
-    reader = csv.DictReader(io.StringIO(eff_csv_text))
-    headers = [h for h in (reader.fieldnames or []) if h is not None]
+    try:
+        reader = csv.DictReader(io.StringIO(eff_csv_text))
+        headers = [h for h in (reader.fieldnames or []) if h is not None]
+        raw_dict_rows = list(reader)
+    except csv.Error as exc:
+        raise ValueError(
+            "Could not read this file as a comma-separated CSV. "
+            "Please export a standard UTF-8 comma-separated (.csv) statement from your bank."
+        ) from exc
     if not headers:
         raise ValueError("CSV has no header row.")
     _check_not_processor_rollup_csv(headers, explicit_map)
@@ -394,24 +403,25 @@ def _parse_csv_rows(
     errors: List[str] = []
     skipped_non_posted = 0
 
-    for rel_row_num, row in enumerate(reader, start=2):
+    for rel_row_num, row in enumerate(raw_dict_rows, start=2):
         row_num = rel_row_num + row_offset
         # Skip completely empty lines (ignoring trailing extra-comma `None` column)
         if not any((v or "").strip() for k, v in row.items() if k is not None):
             continue
 
+        raw_date = (row.get(date_col) or "").strip()
         raw_desc_in = (row.get(desc_col) or "").strip() if desc_col else ""
         should_skip, raw_desc = enrich_and_filter_row(
             row,
             detected_format=detected_format,
             raw_desc=raw_desc_in,
             headers_lower_map=headers_lower_map,
+            raw_date=raw_date,
         )
         if should_skip:
             skipped_non_posted += 1
             continue
 
-        raw_date = (row.get(date_col) or "").strip()
         dt = _parse_any_date(raw_date)
         if dt is None:
             errors.append(f"Row {row_num}: invalid date {raw_date!r}")
@@ -421,8 +431,8 @@ def _parse_csv_rows(
             assert dr_col is not None and cr_col is not None
             dr_raw = row.get(dr_col) or ""
             cr_raw = row.get(cr_col) or ""
-            dr_val, dr_st = _parse_money_cell(dr_raw, allow_blank=True)
-            cr_val, cr_st = _parse_money_cell(cr_raw, allow_blank=True)
+            dr_val, dr_st = _parse_money_cell(normalize_money_cell(dr_raw), allow_blank=True)
+            cr_val, cr_st = _parse_money_cell(normalize_money_cell(cr_raw), allow_blank=True)
             if dr_st == "error" or cr_st == "error":
                 errors.append(
                     f"Row {row_num}: invalid debit/credit money cell (debit={dr_raw!r}, credit={cr_raw!r})"
@@ -443,7 +453,7 @@ def _parse_csv_rows(
         else:
             assert amt_col is not None
             raw_amt = row.get(amt_col) or ""
-            amt_val, amt_st = _parse_money_cell(raw_amt, allow_blank=False)
+            amt_val, amt_st = _parse_money_cell(normalize_money_cell(raw_amt), allow_blank=False)
             if amt_st == "blank":
                 errors.append(f"Row {row_num}: blank amount in column {amt_col!r}")
             elif amt_val is None or amt_st == "error":
@@ -796,6 +806,7 @@ def apply_waterfall_suggestions(
                     int(matched_client_rule.get("auto_approve", 0)) == 1
                     and not guard["auto_approve_blocked"]
                     and not de_minimis_int
+                    and signed_cents != 0
                 ):
                     new_status = "ready"
                     counts["auto_approved"] += 1
@@ -849,6 +860,7 @@ def apply_waterfall_suggestions(
                         int(matched_firm_rule.get("auto_approve", 0)) == 1
                         and not guard["auto_approve_blocked"]
                         and not de_minimis_int
+                        and signed_cents != 0
                     ):
                         new_status = "ready"
                         counts["auto_approved"] += 1

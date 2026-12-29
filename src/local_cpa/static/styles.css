@@ -1435,12 +1435,60 @@ tr.detail-row td { padding: 8px 12px 12px 24px; }
   color: var(--ink);
   border: 1px solid var(--border-strong);
   border-radius: 10px;
-  padding: 20px 22px;
+  padding: 0 22px 20px;
   width: 100%;
   max-width: 580px;
   max-height: 90vh;
   overflow-y: auto;
   box-shadow: var(--shadow-modal);
+}
+
+.modal-card .card-head {
+  position: sticky;
+  top: 0;
+  background: var(--card);
+  z-index: 2;
+  padding: 16px 0 10px;
+  margin-bottom: 10px;
+  border-bottom: 1px solid var(--border);
+}
+
+#modal-setup .modal-card {
+  padding: 0 18px 14px;
+}
+
+#modal-setup .modal-card .card-head {
+  padding: 12px 0 8px;
+  margin-bottom: 8px;
+}
+
+#modal-setup .setup-mode-tabs {
+  margin-bottom: 8px;
+}
+
+#modal-setup .setup-mode-tab {
+  padding: 8px 11px;
+}
+
+#modal-setup .setup-card-primary {
+  padding: 12px 14px;
+  margin-bottom: 8px;
+}
+
+#modal-setup .setup-scan-box {
+  padding: 8px 12px;
+  margin-bottom: 8px;
+}
+
+#modal-setup .setup-bundle-items {
+  padding: 8px 12px;
+  gap: 7px;
+  margin-bottom: 8px;
+}
+
+#modal-setup .hint.mb-12,
+#modal-setup .inline-check.mb-12 {
+  margin-bottom: 8px;
 }
 
 .modal-wide { max-width: 880px; }
@@ -1750,6 +1798,8 @@ tr.detail-row td { padding: 8px 12px 12px 24px; }
   border: 1px solid var(--border);
   border-radius: var(--radius);
   padding: 13px 14px;
+  min-width: 0;
+  max-width: 100%;
   transition: border-color 0.14s ease;
 }
 
@@ -1782,11 +1832,128 @@ tr.detail-row td { padding: 8px 12px 12px 24px; }
   white-space: nowrap;
 }
 
+.decision-meta-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.decision-meta-text {
+  font-size: 11.5px;
+  color: var(--ink-muted);
+}
+
 .decision-reason {
   font-size: 12.5px;
   color: var(--ink-secondary);
-  margin: 7px 0 11px;
+  margin: 7px 0 9px;
   line-height: 1.48;
+}
+
+.decision-details {
+  margin: 0 0 11px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--bg-soft);
+  min-width: 0;
+  max-width: 100%;
+}
+
+.decision-details > summary {
+  padding: 6px 10px;
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--ink-secondary);
+  cursor: pointer;
+  user-select: none;
+}
+
+.decision-details > summary:hover {
+  color: var(--ink);
+}
+
+.decision-details-body {
+  padding: 0 10px 8px;
+  overflow-x: auto;
+  max-width: 100%;
+}
+
+.decision-txn-table {
+  width: 100%;
+  table-layout: fixed;
+  font-size: 11px;
+  margin-top: 4px;
+}
+
+.decision-txn-table th,
+.decision-txn-table td {
+  padding: 4px 5px;
+  vertical-align: top;
+}
+
+.decision-txn-table th {
+  white-space: normal;
+  font-size: 10px;
+  letter-spacing: 0.02em;
+  line-height: 1.25;
+}
+
+.decision-txn-table th:nth-child(1),
+.decision-txn-table td:nth-child(1) { width: 17%; white-space: nowrap; }
+
+.decision-txn-table th:nth-child(2),
+.decision-txn-table td:nth-child(2) { width: 15%; overflow-wrap: anywhere; }
+
+.decision-txn-table th:nth-child(3),
+.decision-txn-table td:nth-child(3) { width: 30%; overflow-wrap: anywhere; word-break: break-word; }
+
+.decision-txn-table th:nth-child(4),
+.decision-txn-table td:nth-child(4) { width: 17%; white-space: nowrap; }
+
+.decision-txn-table th:nth-child(5),
+.decision-txn-table td:nth-child(5) { width: 21%; overflow-wrap: anywhere; word-break: break-word; }
+
+.ask-working-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12.5px;
+  color: var(--ink-secondary);
+}
+
+.ask-working-steps {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 8px;
+}
+
+.ask-step-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 11px;
+  padding: 2px 7px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: var(--bg-soft);
+  color: var(--ink-secondary);
+}
+
+.inline-spinner {
+  display: inline-block;
+  width: 14px;
+  height: 14px;
+  flex: 0 0 14px;
+  border: 2px solid var(--border-strong);
+  border-top-color: var(--accent);
+  border-radius: 50%;
+  animation: localcpa-spin 0.75s linear infinite;
+}
+
+@keyframes localcpa-spin {
+  to { transform: rotate(360deg); }
 }
 
 .decision-controls {
@@ -2444,6 +2611,13 @@ details > summary:hover {
    Responsive Discipline & Zero-Clip Mobile (<= 768px / 390px iPhone)
    ========================================================================== */
 
+.table-scroll-wrap {
+  width: 100%;
+  max-width: 100%;
+  overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
+}
+
 #firm-clients-table,
 #report-output-container,
 #tax-1099-output,
@@ -2585,6 +2759,6 @@ details > summary:hover {
   }
 
   .modal-card {
-    padding: 16px;
+    padding: 0 16px 16px;
   }
 }

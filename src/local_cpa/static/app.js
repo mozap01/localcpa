@@ -3,6 +3,8 @@
 
   const tokenMeta = document.querySelector('meta[name="local-cpa-token"]');
   const SESSION_TOKEN = tokenMeta ? tokenMeta.content : "";
+  const nativeMeta = document.querySelector('meta[name="local-cpa-native-window"]');
+  const DEFAULT_ASK_OFFLINE_HINT = 'Optional: "Ask" and "Suggest with Local AI" use the free offline AI add-on. Tie-outs, review cards, reports, and Excel/.zip exports work without it.';
 
   const STATE = {
     activeSlug: "",
@@ -30,9 +32,13 @@
     aiCalloutDismissed: false,
     bootComplete: false,
     allowShutdown: false,
+    nativeWindow: Boolean(nativeMeta && nativeMeta.content === "1"),
     llmReady: false,
     llmEndpoints: [],
     detectedModels: [],
+    activeAskController: null,
+    activeClassifyController: null,
+    askRequestToken: 0,
   };
 
   function $(id) {
@@ -302,6 +308,88 @@
     return Boolean(document.querySelector(".modal-backdrop:not(.hidden)"));
   }
 
+  function closeTopmostModal() {
+    const openModals = document.querySelectorAll(".modal-backdrop:not(.hidden)");
+    if (!openModals.length) return false;
+    openModals[openModals.length - 1].classList.add("hidden");
+    return true;
+  }
+
+  function formatByteSize(bytes) {
+    const n = Number(bytes || 0);
+    if (!Number.isFinite(n) || n <= 0) return "0 KB";
+    if (n >= 1024 * 1024) return (n / (1024 * 1024)).toFixed(1) + " MB";
+    return Math.max(1, Math.round(n / 1024)) + " KB";
+  }
+
+  function formatContinuityStatus(status) {
+    const s = String(status || "").toLowerCase();
+    const map = {
+      first_batch: "First statement imported",
+      continuous: "Matches prior statement",
+      ok: "Matches prior statement",
+      gap_detected: "Gap from prior statement — check dates or balances",
+      overlap_detected: "Overlaps prior statement dates",
+      no_balances: "Balances not entered yet",
+    };
+    return map[s] || (s ? s.replace(/_/g, " ") : "Matches prior statement");
+  }
+
+  async function streamSmbClassify(payload, onProgress, signal) {
+    const fetchOpts = {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "X-LocalCPA-Token": SESSION_TOKEN,
+      },
+      body: JSON.stringify(payload),
+    };
+    if (signal) fetchOpts.signal = signal;
+    const resp = await fetch("/api/smb/classify/stream", fetchOpts);
+    if (!resp.ok) {
+      let msg = "HTTP " + resp.status;
+      try {
+        const j = await resp.json();
+        if (j && j.error) msg = j.error;
+      } catch (_e) {}
+      throw new Error(msg);
+    }
+    if (!resp.body || !resp.body.getReader) {
+      return await api("/api/smb/classify", payload);
+    }
+    const reader = resp.body.getReader();
+    const decoder = new TextDecoder();
+    let buf = "";
+    let finalResult = null;
+    while (true) {
+      const chunk = await reader.read();
+      if (chunk.done) break;
+      buf += decoder.decode(chunk.value, { stream: true });
+      let nl = buf.indexOf("\n");
+      while (nl !== -1) {
+        const line = buf.slice(0, nl).trim();
+        buf = buf.slice(nl + 1);
+        if (line) {
+          const ev = JSON.parse(line);
+          if (ev.type === "error") {
+            throw new Error(ev.error || "Local AI classifier failed.");
+          } else if (ev.type === "done") {
+            finalResult = ev.result || {};
+          } else if (onProgress) {
+            onProgress(ev);
+          }
+        }
+        nl = buf.indexOf("\n");
+      }
+    }
+    if (buf.trim()) {
+      const ev = JSON.parse(buf.trim());
+      if (ev.type === "error") throw new Error(ev.error || "Local AI classifier failed.");
+      if (ev.type === "done") finalResult = ev.result || {};
+    }
+    return finalResult || {};
+  }
+
   async function api(path, body) {
     const headers = { "X-LocalCPA-Token": SESSION_TOKEN };
     const opts = { headers };
@@ -339,6 +427,24 @@
       const res = await nativeApi.save_base64_file(safeName, b64, SESSION_TOKEN);
       if (res && res.ok === false) {
         throw new Error(res.error || "Native save dialog failed");
+      }
+      if (res && res.saved) {
+        showBanner("Saved " + (res.filename || safeName) + (res.path ? " to " + res.path : "") + ".", "ok");
+      }
+      return res;
+    }
+    if (STATE.nativeWindow) {
+      const resp = await fetch("/api/desktop/save-file?filename=" + encodeURIComponent(safeName), {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/octet-stream",
+          "X-LocalCPA-Token": SESSION_TOKEN,
+        },
+        body: blob,
+      });
+      const res = await resp.json().catch(() => ({ ok: false, error: "HTTP " + resp.status }));
+      if (!resp.ok || (res && res.ok === false)) {
+        throw new Error((res && res.error) || "Native save dialog failed");
       }
       if (res && res.saved) {
         showBanner("Saved " + (res.filename || safeName) + (res.path ? " to " + res.path : "") + ".", "ok");
@@ -440,7 +546,7 @@
   }
 
   function isNativeDesktopWindow() {
-    return Boolean(window.pywebview && window.pywebview.api);
+    return Boolean(STATE.nativeWindow || (window.pywebview && window.pywebview.api));
   }
 
   function syncStopServerButtonVisibility() {
@@ -491,11 +597,38 @@
   }
 
   async function selectWorkspace(slug) {
-    STATE.activeSlug = slug || "";
+    const nextSlug = slug || "";
+    const switchedClient = nextSlug !== STATE.activeSlug;
+    STATE.activeSlug = nextSlug;
     try {
       sessionStorage.setItem("local_cpa_active_slug", STATE.activeSlug);
     } catch (_e) {
       // Ignore storage errors in strict browser modes
+    }
+    if (switchedClient) {
+      if (STATE.activeAskController) {
+        try { STATE.activeAskController.abort(); } catch (_e) {}
+        STATE.activeAskController = null;
+      }
+      if (STATE.activeClassifyController) {
+        try { STATE.activeClassifyController.abort(); } catch (_e) {}
+        STATE.activeClassifyController = null;
+      }
+      STATE.askRequestToken = (STATE.askRequestToken || 0) + 1;
+      STATE.selectedAgentFile = null;
+      if ($("ag-opening")) $("ag-opening").value = "";
+      if ($("ag-closing")) $("ag-closing").value = "";
+      if ($("ag-file-input")) $("ag-file-input").value = "";
+      if ($("ag-file-label")) $("ag-file-label").textContent = "Click or drop a Chase, BofA, Amex, Wells Fargo CSV or PDF";
+      ["ag-import-result", "ag-decision-banner", "ag-packet-result", "agent-banner", "ag-ask-output"].forEach((id) => {
+        const el = $(id);
+        if (el) {
+          el.textContent = "";
+          el.classList.add("hidden");
+        }
+      });
+      if ($("ag-btn-download-packet")) $("ag-btn-download-packet").classList.add("hidden");
+      if ($("agent-import-card")) $("agent-import-card").classList.add("hidden");
     }
     STATE.workspaceDetail = null;
     STATE.queueData = null;
@@ -518,10 +651,10 @@
       const c = detail.chain || {};
       if (c.valid) {
         chainPill.className = "pill pill-ok";
-        chainPill.textContent = "Chain Verified (" + c.entries_verified + " JEs)";
+        chainPill.textContent = "Audit Trail Verified (" + c.entries_verified + " JEs)";
       } else {
         chainPill.className = "pill pill-err";
-        chainPill.textContent = "Chain Error";
+        chainPill.textContent = "Audit Trail Error";
       }
 
       const ty = String((detail.workspace && detail.workspace.tax_year) || 2026);
@@ -566,13 +699,13 @@
     if (!bankAccts.length) {
       $("bank-accounts-list").innerHTML = '<p class="hint">No bank or credit-card accounts added yet. Click "+ Add Account" to configure checking/card CSV sign conventions and opening balances.</p>';
     } else {
-      let html = "<table><thead><tr><th>GL</th><th>Account</th><th>Kind</th><th>Sign</th></tr></thead><tbody>";
+      let html = '<div class="table-scroll-wrap"><table><thead><tr><th>GL</th><th>Account</th><th>Kind</th><th>Sign</th></tr></thead><tbody>';
       bankAccts.forEach((b) => {
         html += "<tr><td><code>" + esc(b.account_code) + "</code></td><td>" +
           esc(b.account_name) + (b.institution ? " <span class=\"hint\">(" + esc(b.institution) + (b.last4 ? " ••" + esc(b.last4) : "") + ")</span>" : "") +
           "</td><td>" + esc(b.kind) + "</td><td><code>" + esc(b.sign_convention) + "</code></td></tr>";
       });
-      html += "</tbody></table>";
+      html += "</tbody></table></div>";
       $("bank-accounts-list").innerHTML = html;
     }
 
@@ -1218,10 +1351,18 @@
       const endpoint = finalize ? "/api/smb/reconcile/finalize" : "/api/smb/reconcile/compute";
       const res = await api(endpoint, payload);
       STATE.lastReconCheck = res;
-      $("btn-recon-finalize").disabled = !res.can_reconcile;
+      const finBtn = $("btn-recon-finalize");
+      if (finBtn) {
+        finBtn.disabled = !res.can_reconcile;
+        finBtn.title = res.can_reconcile
+          ? "Finalize and lock this $0.00 reconciliation"
+          : (res.blocking_reasons && res.blocking_reasons.length
+              ? "Blocked: " + res.blocking_reasons.join("; ")
+              : "Run Step 1 (Compute Tie-Out) first and resolve any variance or unposted rows to unlock Finalize");
+      }
 
       let html = '<div class="banner ' + (res.can_reconcile ? "banner-ok" : "banner-warn") + '">' +
-        (finalize ? "RECONCILIATION FINALIZED &amp; SIGNED OFF" : (res.can_reconcile ? "READY TO FINALIZE ($0.00 Variance · Chain Verified)" : "BLOCKED — RESOLVE VARIANCE / UNPOSTED ROWS")) +
+        (finalize ? "RECONCILIATION FINALIZED &amp; SIGNED OFF" : (res.can_reconcile ? "READY TO FINALIZE ($0.00 Variance · Audit Trail Verified)" : "BLOCKED — RESOLVE VARIANCE / UNPOSTED ROWS")) +
         "</div>" +
         "<table><tbody>" +
         "<tr><td>GL Opening</td><td class=\"num\">" + esc(fmtCents(res.gl_opening_cents)) + "</td></tr>" +
@@ -1728,29 +1869,29 @@
         "</div>";
 
       if (d.w9_chase_list && d.w9_chase_list.length) {
-        html += "<h3>W-9 Chase List</h3><table><thead><tr><th>Vendor</th><th>Priority</th><th>W-9</th><th class=\"num\">Reportable</th></tr></thead><tbody>" +
+        html += '<h3>W-9 Chase List</h3><div class="table-scroll-wrap"><table><thead><tr><th>Vendor</th><th>Priority</th><th>W-9</th><th class="num">Reportable</th></tr></thead><tbody>' +
           d.w9_chase_list.map((w) =>
             "<tr><td><strong>" + esc(w.vendor_name) + '</strong><div class="reason-sub">' + esc(w.reason) + "</div></td>" +
             '<td><span class="' + (w.priority === "HIGH" ? "badge-err" : "badge-warn") + '">' + esc(w.priority) + "</span></td>" +
             "<td>" + esc(w.w9_status) + '</td><td class="num">' + esc(w.reportable_rail_formatted) + "</td></tr>"
-          ).join("") + "</tbody></table>";
+          ).join("") + "</tbody></table></div>";
       }
 
       if (d.vendors && d.vendors.length) {
-        html += "<h3>Vendor 1099 Summary</h3><table><thead><tr><th>Vendor</th><th>Class</th><th>W-9</th><th class=\"num\">Reportable</th><th class=\"num\">Card/TPSO Excl</th><th>1099-NEC?</th></tr></thead><tbody>" +
+        html += '<h3>Vendor 1099 Summary</h3><div class="table-scroll-wrap"><table><thead><tr><th>Vendor</th><th>Class</th><th>W-9</th><th class="num">Reportable</th><th class="num">Card/TPSO Excl</th><th>1099-NEC?</th></tr></thead><tbody>' +
           d.vendors.map((v) =>
             "<tr><td>" + esc(v.vendor_name) + "</td><td><code>" + esc(v.tax_classification) + "</code></td><td>" + esc(v.w9_status) + "</td>" +
             '<td class="num">' + esc(v.reportable_rail_formatted) + '</td><td class="num">' + esc(v.excluded_card_or_tpso_formatted) + "</td>" +
             "<td>" + (v.requires_1099_nec ? '<span class="badge-warn">YES</span>' : '<span class="badge-muted">No</span>') + "</td></tr>"
-          ).join("") + "</tbody></table>";
+          ).join("") + "</tbody></table></div>";
       } else {
         html += '<p class="hint">No posted 1099-tracked vendor payments in TY' + esc(ty) + ".</p>";
       }
 
       if (d.unmapped_payees && d.unmapped_payees.length) {
-        html += "<h3>Unmapped 1099-Tracked Payees</h3><table><thead><tr><th>Payee</th><th class=\"num\">Reportable</th><th>Note</th></tr></thead><tbody>" +
+        html += '<h3>Unmapped 1099-Tracked Payees</h3><div class="table-scroll-wrap"><table><thead><tr><th>Payee</th><th class="num">Reportable</th><th>Note</th></tr></thead><tbody>' +
           d.unmapped_payees.map((u) => "<tr><td>" + esc(u.payee) + '</td><td class="num">' + esc(u.reportable_rail_formatted) + "</td><td>" + esc(u.note) + "</td></tr>").join("") +
-          "</tbody></table>";
+          "</tbody></table></div>";
       }
       $("tax-1099-output").innerHTML = html;
     } catch (err) {
@@ -1812,9 +1953,9 @@
       const b = res.blockers || {};
       $("btn-download-packet").classList.remove("hidden");
       $("packet-status-box").innerHTML =
-        '<div class="banner banner-ok">Built ' + esc(res.file_count) + " files (" + esc(res.byte_size) + " bytes) · SHA-256: <code>" + esc(String(res.packet_sha256).slice(0, 16)) + "</code></div>" +
+        '<div class="banner banner-ok">Built ' + esc(res.file_count) + " files (" + esc(formatByteSize(res.byte_size)) + ") · Verification ID: <code>" + esc(String(res.packet_sha256).slice(0, 16)) + "</code></div>" +
         '<div class="status-bar">' +
-        '<span class="badge-ok">Chain: ' + (res.chain_valid ? "Verified" : "Invalid") + "</span>" +
+        '<span class="badge-ok">Audit Trail: ' + (res.chain_valid ? "Verified" : "Invalid") + "</span>" +
         '<span class="badge-muted">Needs Review: ' + esc(b.needs_review_count || 0) + "</span>" +
         '<span class="badge-muted">Unreconciled: ' + esc(b.unreconciled_batches_count || 0) + "</span>" +
         '<span class="badge-muted">Missing W-9: ' + esc(b.missing_w9_1099_count || 0) + "</span>" +
@@ -1837,9 +1978,19 @@
         throw new Error(errObj.error || "Download failed");
       }
       const blob = await resp.blob();
-      await saveBlobFile(blob, STATE.activeSlug + "_ty" + ty + "_cpa_packet.zip");
+      const saveRes = await saveBlobFile(blob, STATE.activeSlug + "_ty" + ty + "_cpa_packet.zip");
+      const agBox = $("ag-packet-result");
+      if (agBox && saveRes && saveRes.saved) {
+        agBox.className = "mt-10 banner banner-ok";
+        agBox.textContent = "Saved " + (saveRes.filename || "packet.zip") + (saveRes.path ? " to " + saveRes.path : "") + ".";
+      }
     } catch (err) {
       showBanner("Packet download failed: " + err.message, "err");
+      const agBox = $("ag-packet-result");
+      if (agBox) {
+        agBox.className = "mt-10 banner banner-err";
+        agBox.textContent = "Packet download failed: " + err.message;
+      }
     }
   }
 
@@ -1861,9 +2012,19 @@
         throw new Error(errObj.error || "Excel export failed");
       }
       const blob = await resp.blob();
-      await saveBlobFile(blob, STATE.activeSlug + "_ty" + ty + "_workpapers.xlsx");
+      const saveRes = await saveBlobFile(blob, STATE.activeSlug + "_ty" + ty + "_workpapers.xlsx");
+      const agBox = $("ag-packet-result");
+      if (agBox && saveRes && saveRes.saved) {
+        agBox.className = "mt-10 banner banner-ok";
+        agBox.textContent = "Saved " + (saveRes.filename || "workpapers.xlsx") + (saveRes.path ? " to " + saveRes.path : "") + ".";
+      }
     } catch (err) {
       showBanner("Excel workpaper download failed: " + err.message, "err");
+      const agBox = $("ag-packet-result");
+      if (agBox) {
+        agBox.className = "mt-10 banner banner-err";
+        agBox.textContent = "Excel workpaper download failed: " + err.message;
+      }
     }
   }
 
@@ -1886,7 +2047,8 @@
       const ask = (res.counts_by_status && res.counts_by_status.ask_client) || 0;
       showBanner(
         "Loaded the fake sample client '" + res.display_name + "': " +
-        res.batches_imported + " statements tied out to $0.00, and " + (nr + ask) + " items are waiting for your decision.",
+        res.batches_imported + " statements tied out to $0.00, and " + nr + " items are waiting for your decision" +
+        (ask > 0 ? " (" + ask + " flagged to ask the client)." : "."),
         "ok"
       );
     } catch (err) {
@@ -1908,9 +2070,15 @@
     const s = String(rawModel || "").trim();
     if (!s) return "LocalCPA Assistant";
     const low = s.toLowerCase();
-    if (low.includes("localcpa") || low.startsWith("tier1") || low.startsWith("tier2")) {
-      if (low.includes("14b") || low.includes("35b") || low.includes("tier2") || low.includes("pro")) {
+    if (low.includes("localcpa") || low.startsWith("tier0") || low.startsWith("tier1") || low.startsWith("tier2") || low.startsWith("tier3") || low.includes("muse")) {
+      if (low.includes("workstation") || low.includes("30b") || low.includes("35b") || low.includes("tier3") || low.includes("muse")) {
+        return "LocalCPA Workstation";
+      }
+      if (low.includes("pro") || low.includes("18b") || low.includes("14b") || low.includes("tier2")) {
         return "LocalCPA Pro";
+      }
+      if (low.includes("compact") || low.includes("4b") || low.includes("tier0_5")) {
+        return "LocalCPA Compact";
       }
       return "LocalCPA Assistant";
     }
@@ -1948,8 +2116,8 @@
     }
     if (mode === "ollama_no_models") {
       txt.innerHTML =
-        "<strong>Offline AI is turned on, but no model is downloaded yet.</strong> " +
-        "Open <strong>Setup &amp; Connections</strong> for optional offline AI setup. " +
+        "<strong>A local AI server was detected, but no accounting model is installed yet.</strong> " +
+        "Open <strong>Setup &amp; Connections</strong> for optional 1-click offline AI setup. " +
         "<em>Exact Math Mode (CSV tie-outs, guardrails, Schedule C, 1099-NEC, 1040-ES) works 100% right now without AI.</em>";
     } else {
       txt.innerHTML =
@@ -2010,6 +2178,12 @@
       const el = $(id);
       if (el) el.disabled = !isReady;
     });
+    const aiClassifyEl = $("ag-btn-ai-classify");
+    if (aiClassifyEl) {
+      aiClassifyEl.title = isReady
+        ? "Suggest categories for unreviewed payees using Private Offline AI"
+        : "Turn on Private Offline AI in Setup & Connections to use AI category suggestions";
+    }
     document.querySelectorAll(".ag-chip").forEach((chip) => {
       chip.disabled = !isReady;
     });
@@ -2063,13 +2237,13 @@
         } else {
           const names = endpoints.map((e) => e.name).join(", ");
           el.innerHTML =
-            '<span class="badge-warn">ONLINE (0 MODELS): ' + esc(names) + "</span> " +
+            '<span class="badge-info">SERVER DETECTED (0 MODELS): ' + esc(names) + "</span> " +
             '<span class="hint">Click Setup &amp; Connections above to finish 1-click Offline AI setup.</span>';
           renderOnboardingBar("ollama_no_models");
           applyLocalAiAvailability(false);
         }
       } else {
-        el.textContent = "No local LLM detected on localhost yet (Exact Math Mode works 100% without an LLM).";
+        el.textContent = "No local AI detected on this computer yet (Exact Math Mode works 100% without AI).";
         renderOnboardingBar("offline");
         applyLocalAiAvailability(false);
       }
@@ -2111,12 +2285,18 @@
   async function refreshAdvLedger() {
     try {
       const data = await api("/api/ledger/summary");
+      if (data && data.initialized === false) {
+        $("ledger-status").innerHTML =
+          '<div class="banner banner-info">No manual / GASB ledger initialized yet. Choose a template above (GASB Municipal, Commercial GAAP, or Schedule C Cash) to create one.</div>';
+        $("tb-container").innerHTML = "";
+        return;
+      }
       const c = data.chain;
       const tb = data.trial_balance;
       $("ledger-status").innerHTML =
         (c.valid
-          ? '<span class="badge-ok">HASH CHAIN VERIFIED (' + esc(c.entries_verified) + " entries · " + esc(String(c.head_hash).slice(0, 14)) + ")</span>"
-          : '<span class="badge-err">CHAIN ERROR: ' + esc(c.error) + "</span>") +
+          ? '<span class="badge-ok">AUDIT TRAIL VERIFIED (' + esc(c.entries_verified) + " entries · " + esc(String(c.head_hash).slice(0, 14)) + ")</span>"
+          : '<span class="badge-err">AUDIT TRAIL ERROR: ' + esc(c.error) + "</span>") +
         " " +
         (tb.balanced ? '<span class="badge-ok">TRIAL BALANCE TIED</span>' : '<span class="badge-err">OUT OF BALANCE</span>');
 
@@ -2268,9 +2448,16 @@
       $(id).addEventListener("click", openNewClientModal);
     });
 
-    // Close modals
+    // Close modals (button & dark backdrop click)
     document.querySelectorAll("[data-close-modal]").forEach((btn) => {
       btn.addEventListener("click", () => closeModal(btn.dataset.closeModal));
+    });
+    document.querySelectorAll(".modal-backdrop").forEach((backdrop) => {
+      backdrop.addEventListener("click", (e) => {
+        if (e.target === backdrop) {
+          backdrop.classList.add("hidden");
+        }
+      });
     });
 
     // Create new client workspace
@@ -2435,13 +2622,13 @@
           (skippedUnsettled ? ", " + skippedUnsettled + " pending/failed/summary" : "") +
           ", " + res.within_batch_repeats + " repeat charges)" + fmtTag + " · Tie-Out: " +
           tieLabel +
-          " · Continuity: " + res.continuity_status +
+          " · Continuity: " + formatContinuityStatus(res.continuity_status) +
           (pairedCnt ? " · Paired Transfers: " + pairedCnt : "");
         banner.classList.remove("hidden");
 
         STATE.selectedCsvFile = null;
         fileInput.value = "";
-        $("csv-file-label").textContent = "Drop statement CSV here or click to browse (max 25 MiB)";
+        $("csv-file-label").textContent = "Drop statement CSV or digital PDF here or click to browse (max 25 MB)";
         await selectWorkspace(STATE.activeSlug);
         await loadReviewTab();
       } catch (err) {
@@ -2534,7 +2721,7 @@
           const banner = $("receipt-status-banner");
           if (banner) {
             banner.className = "banner banner-info mt-10";
-            banner.textContent = "Running loopback-only Local Vision OCR on receipt #" + ocrBtn.dataset.receiptId + "...";
+            banner.textContent = "Reading receipt #" + ocrBtn.dataset.receiptId + " privately on this computer...";
             banner.classList.remove("hidden");
           }
           try {
@@ -2618,7 +2805,7 @@
           }
           STATE.selectedReceiptFile = null;
           if (rcptInput) rcptInput.value = "";
-          if (rcptLabel) rcptLabel.textContent = "Drop receipt (PDF / PNG / JPG) here or click to browse (max 25 MiB)";
+          if (rcptLabel) rcptLabel.textContent = "Drop receipt (PDF / PNG / JPG) here or click to browse (max 25 MB)";
           await loadReceiptsAndMatches();
         } catch (err) {
           if (banner) {
@@ -2733,45 +2920,81 @@
       const btn = $("btn-run-classifier");
       const origLabel = btn.textContent;
       const modelName = $("classify-llm-model").value.trim() || "local model";
-      const uncoveredCount = (STATE.visibleGroups || []).filter(
-        (g) => g.status === "needs_review" && !g.suggested_account_code
-      ).length || (STATE.visibleGroups || []).length;
+      const reqSlug = STATE.activeSlug;
+
+      if (STATE.activeClassifyController) {
+        try { STATE.activeClassifyController.abort(); } catch (_e) {}
+      }
+      const controller = new AbortController();
+      STATE.activeClassifyController = controller;
 
       setInlineError("queue-action-error", "");
       btn.disabled = true;
       const t0 = Date.now();
+      let totalGroups = 0;
+      let doneGroups = 0;
+      let curIndex = 0;
+      let curPayee = "";
+
       const updateClassifyTick = () => {
-        const sec = ((Date.now() - t0) / 1000).toFixed(1);
-        btn.textContent = "Classifying (" + sec + "s)...";
+        if (STATE.activeSlug !== reqSlug) return;
+        const sec = Math.floor((Date.now() - t0) / 1000);
+        btn.textContent = totalGroups > 0
+          ? "Classifying (" + doneGroups + "/" + totalGroups + ")..."
+          : "Classifying (" + sec + "s)...";
         showBanner(
-          "Classifying uncovered payee groups locally with " + modelName +
-          (uncoveredCount ? " (~" + uncoveredCount + " groups)" : "") +
-          " · " + sec + "s elapsed...",
+          totalGroups > 0 && curPayee
+            ? "Checking payee " + Math.min(curIndex, totalGroups) + " of " + totalGroups + ": " + curPayee + " (" + sec + "s)..."
+            : "Classifying uncovered payee groups on this computer with " + friendlyModelLabel(modelName) + " (" + sec + "s)...",
           "info"
         );
       };
       updateClassifyTick();
-      const timerId = setInterval(updateClassifyTick, 200);
+      const timerId = setInterval(updateClassifyTick, 500);
 
       try {
-        const res = await api("/api/smb/classify", {
-          slug: STATE.activeSlug,
-          base_url: $("classify-llm-url").value.trim(),
-          model: modelName,
-          allow_private_lan: $("classify-allow-lan").checked,
-        });
-        const totalSec = ((Date.now() - t0) / 1000).toFixed(1);
-        showBanner(
-          "Local AI classified " + (res.groups_processed || 0) + " group(s) (" +
-          (res.rows_updated || 0) + " rows, cache hits: " + (res.cache_hits || 0) +
-          ") in " + totalSec + "s. Review each badge before approving.",
-          "ok"
+        const res = await streamSmbClassify(
+          {
+            slug: reqSlug,
+            base_url: $("classify-llm-url").value.trim(),
+            model: modelName,
+            allow_private_lan: $("classify-allow-lan").checked,
+          },
+          (ev) => {
+            if (STATE.activeSlug !== reqSlug) return;
+            if (ev.type === "start") {
+              totalGroups = Number(ev.total_groups || 0);
+            } else if (ev.type === "group_start") {
+              totalGroups = Number(ev.total_groups || totalGroups);
+              curIndex = Number(ev.index || curIndex);
+              curPayee = String(ev.payee || "");
+            } else if (ev.type === "group_done") {
+              totalGroups = Number(ev.total_groups || totalGroups);
+              doneGroups = Number(ev.index || doneGroups);
+            }
+            updateClassifyTick();
+          },
+          controller.signal
         );
+        if (STATE.activeSlug !== reqSlug) return;
+        const totalSec = ((Date.now() - t0) / 1000).toFixed(1);
+        if ((res.groups_processed || 0) === 0) {
+          showBanner("All payees already have category suggestions.", "info");
+        } else {
+          showBanner(
+            "Local AI classified " + (res.groups_processed || 0) + " group(s) (" +
+            (res.rows_updated || 0) + " rows, cache hits: " + (res.cache_hits || 0) +
+            ") in " + totalSec + "s. Review each badge before approving.",
+            "ok"
+          );
+        }
         await loadReviewTab();
       } catch (err) {
+        if ((err && err.name === "AbortError") || STATE.activeSlug !== reqSlug) return;
         setInlineError("queue-action-error", "Local AI classifier failed: " + err.message);
       } finally {
         clearInterval(timerId);
+        if (STATE.activeClassifyController === controller) STATE.activeClassifyController = null;
         btn.disabled = false;
         btn.textContent = origLabel;
       }
@@ -2782,7 +3005,7 @@
       setInlineError("queue-action-error", "");
       try {
         const res = await api("/api/smb/post-ready", { slug: STATE.activeSlug });
-        showBanner("Posted " + res.posted_entries + " hash-chained journal entries covering " + res.posted_txns + " bank line(s).", "ok");
+        showBanner("Posted " + res.posted_entries + " verified journal entries covering " + res.posted_txns + " bank line(s).", "ok");
         await selectWorkspace(STATE.activeSlug);
         await loadReviewTab();
       } catch (err) {
@@ -2866,21 +3089,32 @@
       e.preventDefault();
       setInlineError("ask-error", "");
       try {
+        const count = STATE.pendingAskTxnIds.length;
         await api("/api/smb/review/ask-client", {
           slug: STATE.activeSlug,
           bank_txn_ids: STATE.pendingAskTxnIds,
           question: $("ask-question-text").value.trim(),
         });
         closeModal("modal-ask-client");
-        showBanner("Flagged " + STATE.pendingAskTxnIds.length + " transaction(s) for Ask Client.", "ok");
-        await loadReviewTab();
+        showBanner("Flagged " + count + " transaction(s) for Ask Client.", "ok");
+        const agBanner = $("ag-decision-banner");
+        if (agBanner) {
+          agBanner.className = "banner banner-ok mb-10";
+          agBanner.textContent = "Flagged " + count + " transaction(s) for Ask Client.";
+        }
+        await selectWorkspace(STATE.activeSlug);
       } catch (err) {
         setInlineError("ask-error", err.message);
       }
     });
 
-    // Keyboard shortcuts on Review Queue
+    // Keyboard shortcuts (Escape closes topmost modal anywhere; Review Queue shortcuts on Review tab)
     document.addEventListener("keydown", (e) => {
+      if (e.key === "Escape" && anyModalOpen()) {
+        e.preventDefault();
+        closeTopmostModal();
+        return;
+      }
       if (STATE.activeTab !== "review" || !STATE.activeSlug || anyModalOpen()) return;
       const tag = (document.activeElement && document.activeElement.tagName || "").toUpperCase();
       if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") {
@@ -3501,6 +3735,13 @@
     $("ag-needs-pill").textContent = needs + " left";
     $("ag-needs-pill").className = "paper-pill " + (needs === 0 ? "ok" : "warn");
     $("ag-ready-count").textContent = String(ready);
+    const postReadyBtn = $("ag-btn-post-ready");
+    if (postReadyBtn) {
+      postReadyBtn.disabled = ready === 0;
+      postReadyBtn.title = ready === 0
+        ? "Approve at least one decision card below before posting to the ledger"
+        : "Post " + ready + " approved transaction(s) to the verified ledger";
+    }
     $("ag-step-2-sub").textContent = needs === 0 ? "All reviewed" : needs + " items left";
     $("ag-step-2").className = "agent-step " + (needs === 0 ? "done" : "active");
 
@@ -3515,7 +3756,7 @@
       acctNameMap[a.code] = a.name;
     });
 
-    list.innerHTML = groups.slice(0, 8).map((g, idx) => {
+    const cardsHtml = groups.slice(0, 8).map((g, idx) => {
       const txns = g.transactions || [];
       const amtStr = fmtCents(g.net_cents);
       const title = plainGuardrailTitle(g);
@@ -3536,14 +3777,71 @@
       }
 
       const note = g.reason || g.guardrail_reason || (txns.length + " transaction" + (txns.length === 1 ? "" : "s") + " grouped under this payee.");
+      const dates = txns.map((t) => t.txn_date).filter(Boolean).sort();
+      const dateSpan = dates.length === 0
+        ? ""
+        : dates[0] === dates[dates.length - 1]
+          ? dates[0]
+          : dates[0] + " to " + dates[dates.length - 1];
+      const acctTags = Array.from(new Set(txns.map((t) => {
+        const k = t.bank_kind === "credit_card" ? "Card" : "Bank";
+        return t.bank_account_code ? (k + " " + t.bank_account_code) : k;
+      })));
+      const citations = (g.evidence && Array.isArray(g.evidence.source_citations)) ? g.evidence.source_citations : [];
+      const receiptCount = (g.evidence && Array.isArray(g.evidence.receipts)) ? g.evidence.receipts.length : 0;
+      const metaParts = [
+        txns.length + " txn" + (txns.length === 1 ? "" : "s"),
+        dateSpan,
+        acctTags.join(", "),
+        g.suggestion_source === "llm" && g.confidence != null ? ("AI " + Math.round(Number(g.confidence) * 100) + "% conf") : "",
+        receiptCount > 0 ? (receiptCount + " receipt" + (receiptCount === 1 ? "" : "s")) : "",
+      ].filter(Boolean);
+
+      const txnRowsHtml = txns.map((t) => {
+        const ev = t.evidence || {};
+        const src = ev.source_citation || ev.source_file || "";
+        const rcList = (ev.receipts || []).map((rc) => rc.filename || ("Receipt #" + rc.receipt_id)).join(", ");
+        const bankLbl = (t.bank_kind === "credit_card" ? "Card" : "Bank") + (t.bank_account_code ? (" · " + t.bank_account_code) : "");
+        const srcCell = [src, rcList ? ("Receipt: " + rcList) : ""].filter(Boolean).join(" · ") || "—";
+        return (
+          "<tr>" +
+            "<td class=\"mono\">" + esc(t.txn_date || "") + "</td>" +
+            "<td>" + esc(bankLbl) + "</td>" +
+            "<td>" + esc(t.raw_description || "") + "</td>" +
+            "<td class=\"num mono\">" + esc(fmtCents(t.signed_cents)) + "</td>" +
+            "<td class=\"hint\">" + esc(srcCell) + "</td>" +
+          "</tr>"
+        );
+      }).join("");
+
+      const detailsHtml = txns.length > 0
+        ? (
+          '<details class="decision-details">' +
+            '<summary>View ' + txns.length + " transaction" + (txns.length === 1 ? "" : "s") +
+            (citations.length ? (" &amp; source (" + esc(citations[0]) + (citations.length > 1 ? " +" + (citations.length - 1) : "") + ")") : " &amp; raw bank memo") +
+            "</summary>" +
+            '<div class="decision-details-body">' +
+              '<table class="detail-table decision-txn-table">' +
+                "<thead><tr><th>Date</th><th>Account</th><th>Raw Bank Memo</th><th class=\"num\">Amount</th><th>Source / Receipt</th></tr></thead>" +
+                "<tbody>" + txnRowsHtml + "</tbody>" +
+              "</table>" +
+            "</div>" +
+          "</details>"
+        )
+        : "";
+
       return (
         '<div class="decision-card" data-ag-idx="' + idx + '">' +
           '<div class="decision-top">' +
             '<span class="decision-payee">' + esc(g.norm_payee || "(Unnamed Payee)") + "</span>" +
             '<span class="decision-amt">' + esc(amtStr) + "</span>" +
           "</div>" +
-          '<div><span class="paper-pill warn">' + esc(title) + "</span></div>" +
+          '<div class="decision-meta-row">' +
+            '<span class="paper-pill warn">' + esc(title) + "</span>" +
+            '<span class="decision-meta-text">' + esc(metaParts.join(" · ")) + "</span>" +
+          "</div>" +
           '<div class="decision-reason">' + esc(note) + "</div>" +
+          detailsHtml +
           '<div class="decision-controls">' +
             '<select class="ag-acct-select" aria-label="Category">' + accountOptionsHtml(suggested) + "</select>" +
             primaryBtn +
@@ -3554,6 +3852,10 @@
         "</div>"
       );
     }).join("");
+    const moreNote = groups.length > 8
+      ? '<p class="hint mt-10">Showing 8 of ' + esc(groups.length) + ' payee groups needing review. Approve cards above or switch to <strong>Classic View → Statements &amp; Review</strong> to view all ' + esc(groups.length) + ".</p>"
+      : "";
+    list.innerHTML = cardsHtml + moreNote;
   }
 
   async function refreshAgentWorkspace() {
@@ -3575,15 +3877,61 @@
     $("ag-report-year").value = ty === "2025" ? "2025" : "2026";
     $("ag-report-heading").textContent = (w.display_name || STATE.activeSlug) + " — Live Reports";
 
-    // Update 4-step progress strip
+    // Update 4-step progress strip & honest tie-out pill
     const firmRow = STATE.workspaces.find((x) => x.slug === STATE.activeSlug) || {};
-    const batches = (d.batches || []).length;
+    const batchList = d.batches || [];
+    const batches = batchList.length;
+    let tiedCount = 0;
+    let varianceCount = 0;
+    let previewCount = 0;
+    batchList.forEach((b) => {
+      const hasOpen = b.opening_cents != null || b.opening_balance_cents != null;
+      const hasClose = b.closing_cents != null || b.closing_balance_cents != null;
+      if (!hasOpen || !hasClose) {
+        previewCount += 1;
+      } else if (Number(b.variance_cents) === 0) {
+        tiedCount += 1;
+      } else {
+        varianceCount += 1;
+      }
+    });
+
+    const tiePill = $("agent-tieout-pill");
+    if (tiePill) {
+      if (batches === 0) {
+        tiePill.className = "paper-pill info";
+        tiePill.textContent = "Ready to Import";
+      } else if (varianceCount > 0) {
+        tiePill.className = "paper-pill warn";
+        tiePill.textContent = "Tie-Out Variance";
+      } else if (previewCount > 0) {
+        tiePill.className = "paper-pill info";
+        tiePill.textContent = "Preview Mode";
+      } else {
+        tiePill.className = "paper-pill ok";
+        tiePill.textContent = "Exact $0.00 Tie-Out";
+      }
+    }
+
     const needs = firmRow.needs_review_count || 0;
     const unrec = firmRow.unreconciled_batches_count || 0;
     const w9Miss = firmRow.missing_w9_1099_count || 0;
 
-    $("ag-step-1").className = "agent-step " + (batches > 0 ? "done" : "active");
-    $("ag-step-1-sub").textContent = batches > 0 ? batches + " statements tied out" : "Drop CSV or PDF";
+    let step1Sub = "Drop CSV or PDF";
+    if (batches > 0) {
+      const untiedCount = varianceCount + previewCount;
+      if (tiedCount > 0 && untiedCount > 0) {
+        step1Sub = tiedCount + " tied out · " + untiedCount + " needs tie-out";
+      } else if (varianceCount > 0) {
+        step1Sub = varianceCount + (varianceCount === 1 ? " statement needs tie-out" : " statements need tie-out");
+      } else if (previewCount > 0) {
+        step1Sub = previewCount + (previewCount === 1 ? " preview imported" : " previews imported");
+      } else {
+        step1Sub = tiedCount + (tiedCount === 1 ? " statement tied out" : " statements tied out");
+      }
+    }
+    $("ag-step-1").className = "agent-step " + (tiedCount > 0 && varianceCount === 0 && previewCount === 0 ? "done" : "active");
+    $("ag-step-1-sub").textContent = step1Sub;
     // Auto-show import card only for brand-new workspaces with 0 statements
     const impCard = $("agent-import-card");
     if (impCard && batches === 0) impCard.classList.remove("hidden");
@@ -3911,7 +4259,7 @@
               ? ("Variance: " + fmtCents(data.variance_cents))
               : "Balances not entered yet (activity preview — add statement balances anytime to lock $0.00 tie-out)");
           resBox.className = "mt-10 banner " + ((data.reconciled_tie_out || !hasBalances) ? "banner-ok" : "banner-warn");
-          resBox.textContent = "Imported " + data.rows_inserted + " transactions · Tie-Out: " + tiedLabel + " · Continuity: " + (data.continuity_status || "ok");
+          resBox.textContent = "Imported " + data.rows_inserted + " transactions · Tie-Out: " + tiedLabel + " · Continuity: " + formatContinuityStatus(data.continuity_status);
           if (fi) fi.value = "";
           setAgentImportFile(null);
           await selectWorkspace(STATE.activeSlug);
@@ -3986,65 +4334,19 @@
     }
 
     // Run Local AI Classifier button in Agent pane (with live NDJSON progress bar & elapsed timer)
-    async function streamSmbClassify(payload, onProgress) {
-      const resp = await fetch("/api/smb/classify/stream", {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          "X-LocalCPA-Token": SESSION_TOKEN,
-        },
-        body: JSON.stringify(payload),
-      });
-      if (!resp.ok) {
-        let msg = "HTTP " + resp.status;
-        try {
-          const j = await resp.json();
-          if (j && j.error) msg = j.error;
-        } catch (_e) {}
-        throw new Error(msg);
-      }
-      if (!resp.body || !resp.body.getReader) {
-        return await api("/api/smb/classify", payload);
-      }
-      const reader = resp.body.getReader();
-      const decoder = new TextDecoder();
-      let buf = "";
-      let finalResult = null;
-      while (true) {
-        const chunk = await reader.read();
-        if (chunk.done) break;
-        buf += decoder.decode(chunk.value, { stream: true });
-        let nl = buf.indexOf("\n");
-        while (nl !== -1) {
-          const line = buf.slice(0, nl).trim();
-          buf = buf.slice(nl + 1);
-          if (line) {
-            const ev = JSON.parse(line);
-            if (ev.type === "error") {
-              throw new Error(ev.error || "Local AI classifier failed.");
-            } else if (ev.type === "done") {
-              finalResult = ev.result || {};
-            } else if (onProgress) {
-              onProgress(ev);
-            }
-          }
-          nl = buf.indexOf("\n");
-        }
-      }
-      if (buf.trim()) {
-        const ev = JSON.parse(buf.trim());
-        if (ev.type === "error") throw new Error(ev.error || "Local AI classifier failed.");
-        if (ev.type === "done") finalResult = ev.result || {};
-      }
-      return finalResult || {};
-    }
-
     const aiClsBtn = $("ag-btn-ai-classify");
     if (aiClsBtn) {
       aiClsBtn.addEventListener("click", async () => {
         if (!STATE.activeSlug) return;
         const banner = $("ag-decision-banner");
         const orig = aiClsBtn.textContent;
+        const reqSlug = STATE.activeSlug;
+        if (STATE.activeClassifyController) {
+          try { STATE.activeClassifyController.abort(); } catch (_e) {}
+        }
+        const controller = new AbortController();
+        STATE.activeClassifyController = controller;
+
         aiClsBtn.disabled = true;
         const t0 = Date.now();
         let totalGroups = 0;
@@ -4053,6 +4355,7 @@
         let curPayee = "";
 
         const renderClassifyProgress = () => {
+          if (STATE.activeSlug !== reqSlug) return;
           const sec = Math.floor((Date.now() - t0) / 1000);
           aiClsBtn.textContent = totalGroups > 0
             ? "Classifying (" + doneGroups + "/" + totalGroups + ")..."
@@ -4074,12 +4377,13 @@
         try {
           const res = await streamSmbClassify(
             {
-              slug: STATE.activeSlug,
+              slug: reqSlug,
               base_url: ($("classify-llm-url").value || $("llm-url").value).trim(),
               model: ($("classify-llm-model").value || $("llm-model").value).trim(),
               allow_private_lan: $("classify-allow-lan").checked,
             },
             (ev) => {
+              if (STATE.activeSlug !== reqSlug) return;
               if (ev.type === "start") {
                 totalGroups = Number(ev.total_groups || 0);
               } else if (ev.type === "group_start") {
@@ -4091,21 +4395,30 @@
                 doneGroups = Number(ev.index || doneGroups);
               }
               renderClassifyProgress();
-            }
+            },
+            controller.signal
           );
+          if (STATE.activeSlug !== reqSlug) return;
           const totalSec = ((Date.now() - t0) / 1000).toFixed(1);
-          banner.className = "banner banner-ok mb-10";
-          banner.textContent =
-            "Local AI suggested categories for " + (res.groups_processed || 0) +
-            " payee group(s) (" + (res.rows_updated || 0) + " rows) in " + totalSec +
-            "s — review and approve below.";
+          if ((res.groups_processed || 0) === 0) {
+            banner.className = "banner banner-info mb-10";
+            banner.textContent = "All payees already have category suggestions.";
+          } else {
+            banner.className = "banner banner-ok mb-10";
+            banner.textContent =
+              "Local AI suggested categories for " + (res.groups_processed || 0) +
+              " payee group(s) (" + (res.rows_updated || 0) + " rows) in " + totalSec +
+              "s — review and approve below.";
+          }
           await selectWorkspace(STATE.activeSlug);
         } catch (err) {
+          if ((err && err.name === "AbortError") || STATE.activeSlug !== reqSlug) return;
           banner.className = "banner banner-err mb-10";
           banner.textContent = "Local AI classifier error: " + err.message;
         } finally {
           clearInterval(tickId);
-          aiClsBtn.disabled = false;
+          if (STATE.activeClassifyController === controller) STATE.activeClassifyController = null;
+          aiClsBtn.disabled = !STATE.llmReady;
           aiClsBtn.textContent = orig;
         }
       });
@@ -4120,7 +4433,7 @@
         try {
           const res = await api("/api/smb/post-ready", { slug: STATE.activeSlug });
           banner.className = "banner banner-ok mb-10";
-          banner.textContent = "Posted " + res.posted_entries + " hash-chained journal entries (" + res.posted_txns + " bank lines) to the ledger.";
+          banner.textContent = "Posted " + res.posted_entries + " verified journal entries (" + res.posted_txns + " bank lines) to the ledger.";
           await selectWorkspace(STATE.activeSlug);
         } catch (err) {
           banner.className = "banner banner-err mb-10";
@@ -4138,12 +4451,12 @@
         const ty = Number($("ag-report-year").value || "2026");
         const box = $("ag-packet-result");
         box.className = "mt-10 banner banner-info";
-        box.textContent = "Building deterministic SHA-256 year-end binder...";
+        box.textContent = "Building verified year-end binder...";
         try {
           const res = await api("/api/smb/packet", { slug: STATE.activeSlug, tax_year: ty });
           $("packet-year").value = String(ty);
           box.className = "mt-10 banner banner-ok";
-          box.textContent = "Built " + res.file_count + " workpapers (" + res.byte_size + " bytes) · SHA-256: " + String(res.packet_sha256 || "").slice(0, 16);
+          box.textContent = "Built " + res.file_count + " workpapers (" + formatByteSize(res.byte_size) + ") · Verification ID: " + String(res.packet_sha256 || "").slice(0, 16);
           if (dlBtn) dlBtn.classList.remove("hidden");
         } catch (err) {
           box.className = "mt-10 banner banner-err";
@@ -4203,23 +4516,196 @@
       });
     }
 
-    // Mini Read-Only Local AI Ask box in Left Feed
+    // Mini Read-Only Local AI Ask box in Left Feed (live spinner, tool badges, & streaming)
     const askForm = $("agent-ask-form");
     const askOut = $("ag-ask-output");
+    const askSendBtn = $("ag-ask-send");
+    function friendlyAskToolLabel(toolName) {
+      const map = {
+        smb_profit_and_loss: "Profit & Loss",
+        smb_balance_sheet: "Balance Sheet",
+        smb_trial_balance: "Trial Balance",
+        smb_tax_summary: "Tax Lead Sheet",
+        smb_1099_nec: "1099-NEC List",
+        smb_review_queue: "Open Review Items",
+        smb_reconcile_summary: "Bank Tie-Outs",
+        smb_list_workspaces: "Client Workspaces",
+      };
+      return map[toolName] || String(toolName || "exact-math tool").replace(/^smb_/, "").replace(/_/g, " ");
+    }
+
     async function runAgentAsk(question) {
       if (!question || !STATE.activeSlug) return;
       askOut.classList.remove("hidden");
-      askOut.innerHTML = '<p class="hint">Asking local assistant on 127.0.0.1...</p>';
+      if (!STATE.llmReady) {
+        askOut.innerHTML =
+          '<div class="banner banner-info">' +
+          (STATE.voiceReady
+            ? "Your voice note is transcribed above! Turn on <strong>Private Offline AI</strong> in <strong>Setup &amp; Connections</strong> to ask questions about your books."
+            : "Turn on <strong>Private Offline AI</strong> in <strong>Setup &amp; Connections</strong> to ask questions about your books.") +
+          "</div>";
+        return;
+      }
+      if (STATE.activeAskController) {
+        try { STATE.activeAskController.abort(); } catch (_e) {}
+      }
+      const controller = new AbortController();
+      STATE.activeAskController = controller;
+      const reqToken = (STATE.askRequestToken || 0) + 1;
+      STATE.askRequestToken = reqToken;
+      const reqSlug = STATE.activeSlug;
+      const isStale = () => STATE.askRequestToken !== reqToken || STATE.activeSlug !== reqSlug;
+
+      const origSend = askSendBtn ? askSendBtn.textContent : "Ask";
+      if (askSendBtn) {
+        askSendBtn.disabled = true;
+        askSendBtn.textContent = "Working...";
+      }
+      document.querySelectorAll(".ag-chip").forEach((chip) => {
+        chip.disabled = true;
+      });
+      const t0 = Date.now();
+      let statusMsg = "Starting local assistant on this computer...";
+      let turnRaw = "";
+      let liveVisible = "";
+      const doneTools = [];
+      let activeTool = "";
+
+      const renderWorking = () => {
+        if (isStale()) return;
+        const sec = Math.floor((Date.now() - t0) / 1000);
+        const chipsHtml = doneTools.length || activeTool
+          ? '<div class="ask-working-steps">' +
+              doneTools.map((t) => '<span class="ask-step-chip">✓ ' + esc(t) + "</span>").join("") +
+              (activeTool ? '<span class="ask-step-chip"><span class="inline-spinner" aria-hidden="true"></span> ' + esc(activeTool) + "</span>" : "") +
+            "</div>"
+          : "";
+        const statusHtml =
+          '<div class="ask-working-row">' +
+            '<span class="inline-spinner" aria-hidden="true"></span>' +
+            "<span>" + esc(statusMsg + " (" + sec + "s)") + "</span>" +
+          "</div>" + chipsHtml;
+        if (liveVisible) {
+          askOut.innerHTML = statusHtml + '<div class="mt-10">' + renderMarkdownSafe(liveVisible) + "</div>";
+        } else {
+          askOut.innerHTML = statusHtml;
+        }
+      };
+
+      renderWorking();
+      const tickId = setInterval(renderWorking, 500);
       try {
-        const res = await api("/api/chat", {
-          slug: STATE.activeSlug,
+        const reqBody = {
+          slug: reqSlug,
           message: question,
           base_url: $("llm-url").value.trim(),
           model: $("llm-model").value.trim(),
+          allow_private_lan: $("classify-allow-lan") ? $("classify-allow-lan").checked : false,
+        };
+        const resp = await fetch("/api/chat/stream", {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            "X-LocalCPA-Token": SESSION_TOKEN,
+          },
+          body: JSON.stringify(reqBody),
+          signal: controller.signal,
         });
-        askOut.innerHTML = renderMarkdownSafe(res.reply || "(No response)");
+        if (isStale()) return;
+        if (!resp.ok || !resp.body || !resp.body.getReader) {
+          const errObj = await resp.json().catch(() => ({}));
+          throw new Error(errObj.error || ("HTTP " + resp.status));
+        }
+
+        const reader = resp.body.getReader();
+        const decoder = new TextDecoder();
+        let buf = "";
+        let finalReply = null;
+
+        const handleEv = (ev) => {
+          if (isStale() || !ev || !ev.event) return;
+          if (ev.event === "start") {
+            statusMsg = "Reading your question locally...";
+          } else if (ev.event === "llm_turn") {
+            turnRaw = "";
+            if (ev.turn > 1) statusMsg = "Drafting answer from verified numbers...";
+          } else if (ev.event === "thinking") {
+            statusMsg = "Reasoning locally on your books...";
+          } else if (ev.event === "tool_start") {
+            activeTool = friendlyAskToolLabel(ev.tool);
+            statusMsg = "Checking " + activeTool + "...";
+          } else if (ev.event === "tool_done") {
+            const lbl = friendlyAskToolLabel(ev.tool);
+            doneTools.push(lbl);
+            activeTool = "";
+            statusMsg = "Verified " + lbl + " — drafting reply...";
+          } else if (ev.event === "delta") {
+            turnRaw += String(ev.text || "");
+            let visible = turnRaw;
+            const closeIdx = turnRaw.toLowerCase().indexOf("</think>");
+            if (closeIdx !== -1) {
+              visible = turnRaw.slice(closeIdx + 8).trimStart();
+            } else if (turnRaw.trimStart().toLowerCase().startsWith("<think>")) {
+              statusMsg = "Reasoning locally on your books...";
+              renderWorking();
+              return;
+            }
+            if (visible) {
+              liveVisible = visible;
+              statusMsg = "Writing reply...";
+            }
+          } else if (ev.event === "done" && ev.result) {
+            finalReply = ev.result.reply || "(No response)";
+          } else if (ev.event === "error") {
+            throw new Error(ev.error || "Local assistant stream failed");
+          }
+          renderWorking();
+        };
+
+        while (true) {
+          const chunk = await reader.read();
+          if (isStale()) {
+            try { await reader.cancel(); } catch (_e) {}
+            return;
+          }
+          if (chunk.done) break;
+          buf += decoder.decode(chunk.value, { stream: true });
+          let nl = buf.indexOf("\n");
+          while (nl !== -1) {
+            const line = buf.slice(0, nl).trim();
+            buf = buf.slice(nl + 1);
+            if (line) handleEv(JSON.parse(line));
+            if (isStale()) return;
+            nl = buf.indexOf("\n");
+          }
+        }
+        if (isStale()) return;
+        if (buf.trim()) handleEv(JSON.parse(buf.trim()));
+        if (isStale()) return;
+        const replyText = finalReply !== null ? finalReply : (liveVisible || "(No response)");
+        const verifiedHtml = doneTools.length
+          ? '<div class="ask-working-steps mb-10">' +
+              doneTools.map((t) => '<span class="ask-step-chip">✓ Verified ' + esc(t) + "</span>").join("") +
+            "</div>"
+          : "";
+        askOut.innerHTML = verifiedHtml + renderMarkdownSafe(replyText);
       } catch (err) {
-        askOut.innerHTML = '<div class="banner banner-warn">Offline AI is turned off — open Setup &amp; Connections to enable Q&amp;A (' + esc(err.message) + ")</div>";
+        if ((err && err.name === "AbortError") || isStale()) return;
+        askOut.innerHTML = '<div class="banner banner-warn">Offline AI error — check Setup &amp; Connections (' + esc(err.message) + ")</div>";
+      } finally {
+        clearInterval(tickId);
+        if (STATE.activeAskController === controller) {
+          STATE.activeAskController = null;
+        }
+        if (STATE.askRequestToken === reqToken) {
+          if (askSendBtn) {
+            askSendBtn.disabled = !STATE.llmReady;
+            askSendBtn.textContent = origSend;
+          }
+          document.querySelectorAll(".ag-chip").forEach((chip) => {
+            chip.disabled = !STATE.llmReady;
+          });
+        }
       }
     }
     if (askForm) {
@@ -4228,6 +4714,16 @@
         const q = $("ag-ask-input").value.trim();
         if (!q) return;
         await runAgentAsk(q);
+      });
+    }
+    const agAskInp = $("ag-ask-input");
+    if (agAskInp) {
+      agAskInp.addEventListener("keydown", async (e) => {
+        if (e.key === "Enter" && !e.shiftKey && !STATE.llmReady && STATE.voiceReady) {
+          e.preventDefault();
+          const q = agAskInp.value.trim() || "voice note";
+          await runAgentAsk(q);
+        }
       });
     }
     document.querySelectorAll(".ag-chip").forEach((chip) => {
@@ -4390,7 +4886,7 @@
         if (await copyTextToClipboard(el.textContent || "")) {
           showSetupResult("ok", "Copied agent prompt. Paste it into Claude, Grok, Gemini, Cursor, or Codex.");
         } else {
-          showSetupResult("info", "Select and copy the prompt box below.");
+          showSetupResult("info", "Select and copy the prompt box above.");
         }
       });
     }
@@ -4403,7 +4899,7 @@
         if (outEl) {
           outEl.className = "mt-10 banner " + (copied ? "banner-ok" : "banner-info");
           outEl.textContent = copied
-            ? "Copied: " + cmd + " — paste into Terminal (Mac) or PowerShell (Windows), then click Re-Check above."
+            ? "Copied: " + cmd + " — paste into Terminal (Mac) or PowerShell (Windows) to run in Ollama."
             : "Run in Terminal (Mac) or PowerShell (Windows): " + cmd;
           outEl.classList.remove("hidden");
         }
@@ -4431,7 +4927,7 @@
         document.body.innerHTML =
           '<div class="agent-empty">' +
           "<h2>LocalCPA Stopped</h2>" +
-          "<p>Your local server on 127.0.0.1 has shut down cleanly. You can close this browser tab.</p>" +
+          "<p>LocalCPA has shut down cleanly on this computer. You can close this browser tab.</p>" +
           "</div>";
       });
     }
@@ -4454,7 +4950,7 @@
     const sumEl = $("setup-doctor-summary");
     const claudeEl = $("setup-claude-status");
     if (!sumEl) return;
-    sumEl.innerHTML = '<p class="hint">Checking local vault, PDF support, offline AI, and Claude Desktop...</p>';
+    sumEl.innerHTML = '<p class="hint">Checking local data folder, PDF support, offline AI, and Claude Desktop...</p>';
     try {
       const doc = await api("/api/doctor");
       STATE.lastSupportReport = doc.redacted_support_report || "";
@@ -4476,7 +4972,7 @@
       }
       const syncHtml = doc.cloud_sync_warning
         ? '<div class="banner banner-err mt-10">' + esc(doc.cloud_sync_warning) + "</div>"
-        : '<div class="banner banner-ok mt-10">Local Vault Safe: <code>' + esc(doc.data_dir) + "</code> (not inside OneDrive/Dropbox/iCloud)</div>";
+        : '<div class="banner banner-ok mt-10">Local Data Folder Safe: <code>' + esc(doc.data_dir) + "</code> (not inside OneDrive/Dropbox/iCloud)</div>";
       const pdfBadge = doc.pdf_intake_installed
         ? "Ready (built in)"
         : "CSV ready · bank PDF statements need the optional PDF add-on";
@@ -4510,6 +5006,7 @@
         claudeEl.textContent = statusTxt + conflictNote + (cd.stale_command_warning ? " WARNING: " + cd.stale_command_warning : "");
       }
       STATE.allowShutdown = Boolean(doc && doc.allow_shutdown);
+      STATE.nativeWindow = Boolean((doc && doc.native_window) || (nativeMeta && nativeMeta.content === "1"));
       syncStopServerButtonVisibility();
       await loadLocalAiStatus();
     } catch (err) {
@@ -4608,6 +5105,7 @@
   let _lastLocalAiSnapshot = null;
   let _bundleDefaultsInitialized = false;
   let _pendingChainedVoiceInstall = null;
+  let _autoStartTriggered = false;
 
   function _describeScannedMachine(hw) {
     if (!hw) return "Local computer detected";
@@ -4620,7 +5118,7 @@
       osLabel = "Linux Workstation";
     }
     const gpuPart = hw.nvidia_gpu_name
-      ? " · " + hw.nvidia_gpu_name + " (" + hw.nvidia_vram_gb + " GB VRAM)"
+      ? " · " + hw.nvidia_gpu_name + " (" + hw.nvidia_vram_gb + " GB graphics memory)"
       : "";
     return osLabel + gpuPart + " · " + hw.total_ram_gb + " GB Memory · " + hw.free_disk_gb + " GB Free Disk";
   }
@@ -4847,6 +5345,38 @@
         clearTimeout(_localAiPollTimer);
         _localAiPollTimer = null;
       }
+      // Auto-start already-downloaded Private Offline AI on relaunch so Ask works immediately
+      const askHint = $("ag-ask-offline-hint");
+      const askHintSpan = askHint ? askHint.querySelector(".hint") : null;
+      if (st.auto_start_ready && !_autoStartTriggered) {
+        _autoStartTriggered = true;
+        const autoPayload = { consent_download: false };
+        if (st.auto_start_custom_filename) {
+          autoPayload.custom_filename = st.auto_start_custom_filename;
+        } else if (st.auto_start_tier_id) {
+          autoPayload.tier_id = st.auto_start_tier_id;
+        }
+        api("/api/setup/local-ai/enable", autoPayload)
+          .then(() => {
+            _localAiPollTimer = setTimeout(() => loadLocalAiStatus(), 700);
+          })
+          .catch((err) => {
+            if (askHintSpan) {
+              askHintSpan.textContent = "Could not start Private Offline AI (" + err.message + "). Open Setup & Connections to retry, or continue using Exact Math Mode.";
+            }
+            _showLocalAiStatus("warn", "Could not auto-start Private Offline AI: " + err.message);
+            detectLlms();
+          });
+      }
+      if (askHintSpan) {
+        if (st.state === "starting" || (st.auto_start_ready && _autoStartTriggered && st.state !== "error" && st.state !== "stopped")) {
+          askHintSpan.textContent = "Starting your downloaded Private Offline AI on this computer... Ask will unlock in a few seconds.";
+        } else if (st.state === "error") {
+          askHintSpan.textContent = "Private Offline AI could not start" + (st.message ? " (" + st.message + ")" : "") + ". Open Setup & Connections to retry, or continue using Exact Math Mode.";
+        } else if (st.state === "stopped" || st.state !== "running") {
+          askHintSpan.textContent = DEFAULT_ASK_OFFLINE_HINT;
+        }
+      }
       const voiceDownloading = Boolean(st.voice && st.voice.state === "downloading");
       if (st.state === "downloading" || st.state === "starting" || voiceDownloading) {
         _localAiPollTimer = setTimeout(() => loadLocalAiStatus(), 1200);
@@ -4864,6 +5394,7 @@
         }
         if (st.state === "error" || st.state === "stopped") {
           _pendingChainedVoiceInstall = null;
+          await detectLlms();
         }
       }
     } catch (err) {
@@ -4941,6 +5472,7 @@
       await api("/api/setup/local-ai/stop", {});
       _showLocalAiStatus("info", "Private Offline AI stopped. Built-in exact math remains active.");
       await loadLocalAiStatus();
+      await detectLlms();
     } catch (err) {
       _showLocalAiStatus("err", err.message);
     }
@@ -5134,7 +5666,7 @@
       const revEl = $("voice-review-" + targetId);
       if (revEl) {
         revEl.className = "banner banner-warn mb-10";
-        revEl.textContent = "Microphone access is unavailable in this window — use 'Upload Audio Note' or system dictation.";
+        revEl.textContent = "Microphone access is unavailable in this window — use 'Upload Voice Memo' or system dictation.";
         revEl.classList.remove("hidden");
       }
       return;
@@ -5298,6 +5830,7 @@
       if (!r.ok) return;
       const h = await r.json();
       STATE.allowShutdown = Boolean(h && h.allow_shutdown);
+      STATE.nativeWindow = Boolean((h && h.native_window) || (nativeMeta && nativeMeta.content === "1"));
       syncStopServerButtonVisibility();
     } catch (_e) {
       /* ignore */

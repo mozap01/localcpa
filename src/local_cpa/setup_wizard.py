@@ -87,10 +87,10 @@ def detect_cloud_sync_folder(path: Path) -> Optional[str]:
     for marker, label in _CLOUD_SYNC_MARKERS:
         if any(marker in part for part in low_parts) or marker in full_low:
             return (
-                f"CLOUD_SYNC_WARNING: LocalCPA data folder ({path}) appears to be inside {label}. "
-                f"Cloud-synced folders can silently upload client books to third-party servers AND "
-                f"corrupt SQLite WAL/hash chains. Move LOCAL_CPA_HOME to a non-synced local path "
-                f"(e.g., C:\\LocalCPA-Data or ~/.local-cpa outside Desktop/Documents)."
+                f"Cloud-Sync Folder Warning: Your LocalCPA data folder ({path}) appears to be inside {label}. "
+                f"Cloud-synced folders can automatically upload client books to third-party servers and "
+                f"corrupt local ledger databases. Store your LocalCPA data in a non-synced local folder "
+                f"outside {label} (for example, C:\\LocalCPA-Data on Windows or a local folder outside Desktop/Documents)."
             )
     return None
 
@@ -637,15 +637,26 @@ def build_redacted_support_report(doctor_res: Dict[str, Any]) -> str:
     Build a PII-redacted plain-text diagnostics snapshot safe to paste into GitHub Issues
     or support messages (masks OS username and omits client workspace slugs/names).
     """
-    home_str = str(Path.home())
+    home_path = Path.home()
+    home_str = str(home_path)
 
     def _mask_path(p: Any) -> str:
-        s = str(p or "")
+        s = str(p or "").strip()
+        if not s:
+            return "<UNSET>"
+        try:
+            rel = Path(s).expanduser().relative_to(home_path)
+            if str(rel).replace("\\", "/") == ".local-cpa":
+                return "<HOME>/.local-cpa"
+            return "<HOME>/<CUSTOM_DATA_DIR>"
+        except Exception:
+            pass
         if home_str and home_str in s:
-            s = s.replace(home_str, "<HOME>")
-        # Also mask Windows/macOS user folder patterns just in case
-        s = re.sub(r"(/Users/|/home/|C:\\Users\\)[^/\\]+", r"\1<USER>", s, flags=re.IGNORECASE)
-        return s
+            tail = s.split(home_str, 1)[1].lstrip("/\\").replace("\\", "/")
+            if tail == ".local-cpa":
+                return "<HOME>/.local-cpa"
+            return "<HOME>/<CUSTOM_DATA_DIR>"
+        return "<CUSTOM_DATA_DIR>"
 
     cd = doctor_res.get("claude_desktop") or {}
     llms = doctor_res.get("local_llms") or []

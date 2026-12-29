@@ -20,9 +20,9 @@ class TestWave1UXAndPackaging(unittest.TestCase):
         html = (REPO_ROOT / "src" / "local_cpa" / "static" / "index.html").read_text(
             encoding="utf-8"
         )
-        expected_badge = "100% Local (127.0.0.1) · Zero bytes uploaded · IRC § 7216-safe"
-        self.assertIn("100% Local", html)
-        self.assertIn("127.0.0.1", html)
+        expected_badge = "100% On This Computer · Zero bytes uploaded · IRC § 7216-safe"
+        self.assertIn("100% On This Computer", html)
+        self.assertIn("Zero bytes uploaded", html)
         self.assertIn("IRC § 7216", html)
         # Expect the trust badge beside all three upload dropzones:
         # agent statement dropzone, classic CSV/PDF dropzone, and receipt dropzone.

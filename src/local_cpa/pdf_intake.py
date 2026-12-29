@@ -777,17 +777,33 @@ def parse_bank_statement_pdf(
     pdfplumber = _require_pdfplumber()
 
     page_texts: List[Tuple[int, str, List[List[List[Optional[str]]]]]] = []
-    with pdfplumber.open(io.BytesIO(bytes(pdf_bytes))) as pdf:
-        for idx, page in enumerate(pdf.pages, start=1):
-            txt = page.extract_text() or ""
-            tables = page.extract_tables() or []
-            page_texts.append((idx, txt, tables))
+    try:
+        with pdfplumber.open(io.BytesIO(bytes(pdf_bytes))) as pdf:
+            for idx, page in enumerate(pdf.pages, start=1):
+                txt = page.extract_text() or ""
+                tables = page.extract_tables() or []
+                page_texts.append((idx, txt, tables))
+    except Exception as exc:
+        err_chain = [
+            e
+            for e in (exc, exc.__cause__, exc.__context__, *(exc.args or ()))
+            if isinstance(e, BaseException)
+        ]
+        err_names = " ".join(type(e).__name__.lower() for e in err_chain)
+        err_msgs = " ".join(str(e).lower() for e in err_chain)
+        if "password" in err_names or "password" in err_msgs or "encrypted" in err_msgs:
+            raise ValueError(
+                "This PDF is password-protected. Please unlock or export an unprotected PDF or CSV from your bank."
+            ) from exc
+        raise ValueError(
+            "This file doesn't appear to be a valid bank statement PDF. Please export a fresh digital PDF or CSV from your bank."
+        ) from exc
 
     full_text = "\n".join(txt for _, txt, _ in page_texts).strip()
     if not full_text:
         raise ValueError(
-            "No extractable digital text found in PDF. Scanned/image-only PDFs are not supported in v0.4; "
-            "export a CSV or digital PDF statement."
+            "No extractable digital text found in PDF. For scanned or image-only statements, "
+            "enable Local Vision AI fallback (Settings -> Local AI) or export a CSV or digital PDF statement from your bank."
         )
 
     detected_bank = _detect_bank_from_text(full_text) if hint == "auto" else hint

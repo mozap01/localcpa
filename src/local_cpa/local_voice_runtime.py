@@ -713,14 +713,19 @@ class LocalVoiceRuntimeManager:
     def remove_downloads(self) -> Dict[str, object]:
         """Remove downloaded voice models & runtime to reclaim ~325–475 MB in one click."""
         self._cancel.set()
-        shutil.rmtree(self.models_dir, ignore_errors=True)
-        shutil.rmtree(self.runtime_dir, ignore_errors=True)
         with self._lock:
+            worker = self._worker
+        if worker is not None and worker.is_alive() and worker is not threading.current_thread():
+            worker.join(timeout=3.0)
+        with self._lock:
+            shutil.rmtree(self.models_dir, ignore_errors=True)
+            shutil.rmtree(self.runtime_dir, ignore_errors=True)
             self._state = "idle"
             self._bytes_done = 0
             self._bytes_total = 0
             self._message = "Offline Voice Notes removed and disk space freed."
-        return {"ok": True, "state": "idle", "message": self._message}
+            msg = self._message
+        return {"ok": True, "state": "idle", "message": msg}
 
     def transcribe_wav_bytes(self, wav_bytes: bytes, *, voice_id: Optional[str] = None) -> Dict[str, object]:
         """

@@ -303,7 +303,7 @@ def compute_1099_nec_worksheet(
     workspace metadata before falling back to `date.today().year`).
 
     Scans non-reversed posted `journal_entries` in `tax_year` hitting expense accounts
-    where `account_tax_map.track_1099 = 1` (or linked directly to a vendor), splits
+    where `account_tax_map.track_1099 = 1`, splits
     payments into reportable rails (checking/savings/ACH/Zelle/check/cash) vs.
     excluded card/TPSO rails (`IRC § 6050W`), applies entity exemptions + legal/medical
     override, and surfaces unmapped payees + missing W-9 chase items.
@@ -513,18 +513,29 @@ def compute_1099_nec_worksheet(
 
         def _resolve_canonical_vendor(vid: Optional[int], fallback_payee: str = "") -> Optional[int]:
             """Roll up aliased payees and merged vendor records to their canonical vendor_id via `payee_aliases`."""
-            if vid is not None and vid in vendors_by_id:
-                vname_u = str(vendors_by_id[vid]["name"] or "").strip().upper()
-                if vname_u in alias_to_vendor:
-                    mapped_vid = alias_to_vendor[vname_u]
-                    if mapped_vid in vendors_by_id:
-                        return mapped_vid
-                return vid
+            cur = vid
+            if cur is not None and cur in vendors_by_id:
+                seen_vids: Set[int] = set()
+                while cur in vendors_by_id and cur not in seen_vids:
+                    seen_vids.add(cur)
+                    vname_u = " ".join(str(vendors_by_id[cur]["name"] or "").strip().upper().split())
+                    mapped_vid = alias_to_vendor.get(vname_u)
+                    if mapped_vid is not None and mapped_vid in vendors_by_id and mapped_vid != cur:
+                        cur = mapped_vid
+                    else:
+                        break
+                if cur != vid:
+                    return cur
+                if fallback_payee:
+                    fp_u = " ".join(fallback_payee.strip().upper().split())
+                    if fp_u in alias_to_vendor and alias_to_vendor[fp_u] in vendors_by_id:
+                        return alias_to_vendor[fp_u]
+                return cur
             if fallback_payee:
-                fp_u = fallback_payee.strip().upper()
+                fp_u = " ".join(fallback_payee.strip().upper().split())
                 if fp_u in alias_to_vendor and alias_to_vendor[fp_u] in vendors_by_id:
                     return alias_to_vendor[fp_u]
-            return vid
+            return cur
 
         if vendor_id is None:
             for candidate in (norm_payee, raw_desc, str(e["description"] or "").strip()):
@@ -664,7 +675,7 @@ def compute_1099_nec_worksheet(
                     sp_vid = int(sp["vendor_id"]) if sp.get("vendor_id") is not None else (None if any_line_vendor else vendor_id)
                     sp_vid = _resolve_canonical_vendor(sp_vid)
                     is_tracked = sp_acct in track_1099_accounts
-                    if not is_tracked and sp_vid is None:
+                    if not is_tracked:
                         continue
                     # In splits_json, signed_cents < 0 is a bank outflow (positive expense debit)
                     sp_exp_cents = -int(sp.get("signed_cents") or 0)
@@ -679,9 +690,13 @@ def compute_1099_nec_worksheet(
                 continue
 
         # Select qualifying expense lines:
-        #   - On reclass entries (`DR to_acct / CR from_acct`), ONLY `track_1099 = 1` lines qualify
-        #     so reclassing between tracked (6110) and untracked (6220) accounts never cancels to $0!
-        #   - On normal payment entries, any `track_1099 = 1` line OR any expense line explicitly linked to a vendor.
+        #   - ONLY `track_1099 = 1` expense accounts qualify across both normal entries and
+        #     reclass entries (`DR to_acct / CR from_acct`), so:
+        #       * Non-1099 expenses (e.g., COGS `5010` / Supplies `6220`, Treas. Reg. § 1.6041-3(c))
+        #         are never falsely counted just because a vendor_id is attached,
+        #       * Reclassing non-tracked -> tracked (e.g., `5010` -> `6110`) counts exactly 1x
+        #         (never 2x double-counted), and
+        #       * Reclassing tracked -> non-tracked (e.g., `6110` -> `6220`) nets cleanly to $0.
         qualifying_expense_cents = 0
         qualifying_accounts: Set[str] = set()
         for ln in jlines:
@@ -689,11 +704,7 @@ def compute_1099_nec_worksheet(
             ameta = account_meta.get(acode)
             if not ameta or ameta["acct_type"] not in _EXPENSE_TYPES:
                 continue
-            is_tracked = acode in track_1099_accounts
-            if is_reclass_entry:
-                if not is_tracked:
-                    continue
-            elif not is_tracked and vendor_id is None:
+            if acode not in track_1099_accounts:
                 continue
             net_exp = int(ln["debit_cents"]) - int(ln["credit_cents"])
             if net_exp != 0:

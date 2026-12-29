@@ -1537,6 +1537,11 @@ def approve_transactions(
         rows = [_fetch_txn_and_review(con, bid) for bid in ids]
         for r in rows:
             _ensure_not_posted(r)
+            if int(r["signed_cents"]) == 0:
+                raise ValueError(
+                    f"Cannot approve bank_txn #{r['bank_txn_id']} ($0.00): zero-dollar memo rows cannot be posted to the GL. "
+                    "Exclude $0.00 memo rows instead."
+                )
             if acct_code == str(r["bank_account_code"]):
                 raise ValueError(
                     f"Self-referencing account {acct_code!r} rejected on bank_txn #{r['bank_txn_id']}: "
@@ -1869,6 +1874,11 @@ def mark_transfer(
             }
 
         # Unpaired single-sided transfer -> 1099 Transfers Clearing
+        if int(row_a["signed_cents"]) == 0:
+            raise ValueError(
+                f"Cannot mark bank_txn #{bid} ($0.00) as a transfer: zero-dollar memo rows cannot be posted to the GL. "
+                "Exclude $0.00 memo rows instead."
+            )
         _ensure_account_exists(con, "1099")
         _unpair_counterpart_if_needed(con, row_a, actor=actor_clean, now=now)
         before_a = _review_snapshot(row_a)
@@ -2414,6 +2424,11 @@ def resolve_client_answer(
         else:
             before = _review_snapshot(row)
             if acct_code is not None:
+                if int(row["signed_cents"]) == 0:
+                    raise ValueError(
+                        f"Cannot mark bank_txn #{bid} ($0.00) ready for posting: zero-dollar memo rows cannot be posted to the GL. "
+                        "Exclude $0.00 memo rows instead."
+                    )
                 _unpair_counterpart_if_needed(con, row, actor=actor_clean, now=now)
                 new_status = "ready"
                 con.execute(
@@ -2526,7 +2541,7 @@ def import_ask_client_answers(
 
     parsed_items: List[Dict[str, Any]] = []
     if csv_text is not None:
-        raw = str(csv_text).lstrip("\ufeff")
+        raw = str(csv_text).lstrip("\ufeff").replace("\r\n", "\n").replace("\r", "\n")
         if not raw.strip():
             raise ValueError("csv_text is empty.")
         reader = csv.DictReader(io.StringIO(raw))
@@ -2534,14 +2549,14 @@ def import_ask_client_answers(
             raise ValueError("Client answers CSV is missing a header row.")
         norm_headers = {h.strip().lower(): h for h in reader.fieldnames if h}
         id_col = norm_headers.get("bank_txn_id") or norm_headers.get("txn_id")
-        ans_col = (
-            norm_headers.get("your_answer")
-            or norm_headers.get("client_answer")
-            or norm_headers.get("answer")
-        )
+        ans_cols = [
+            col
+            for key in ("your_answer", "client_answer", "answer")
+            if (col := norm_headers.get(key)) is not None
+        ]
         acct_col = norm_headers.get("target_account_code") or norm_headers.get("account_code")
         vid_col = norm_headers.get("vendor_id")
-        if not id_col or not ans_col:
+        if not id_col or not ans_cols:
             raise ValueError(
                 "Client answers CSV must contain 'bank_txn_id' and 'your_answer' (or 'answer') columns."
             )
@@ -2553,7 +2568,12 @@ def import_ask_client_answers(
                 bid = int(raw_id)
             except ValueError as exc:
                 raise ValueError(f"Invalid bank_txn_id {raw_id!r} on CSV line {row_idx}.") from exc
-            ans_txt = _strip_csv_quote(row.get(ans_col))
+            ans_txt = ""
+            for col in ans_cols:
+                cand = _strip_csv_quote(row.get(col))
+                if cand:
+                    ans_txt = cand
+                    break
             acct_txt = _strip_csv_quote(row.get(acct_col)) if acct_col else ""
             vid_val: Optional[int] = None
             if vid_col and (row.get(vid_col) or "").strip():
@@ -2576,7 +2596,12 @@ def import_ask_client_answers(
             if not isinstance(item, dict):
                 raise ValueError(f"answers[{idx}] must be an object.")
             bid = _validate_int_not_bool(item.get("bank_txn_id"), f"answers[{idx}].bank_txn_id")
-            ans_txt = _strip_csv_quote(item.get("answer") or item.get("your_answer") or item.get("client_answer"))
+            ans_txt = ""
+            for key in ("your_answer", "answer", "client_answer"):
+                cand = _strip_csv_quote(item.get(key))
+                if cand:
+                    ans_txt = cand
+                    break
             raw_acct = item.get("target_account_code") or item.get("account_code")
             acct_txt = str(raw_acct).strip() if raw_acct else ""
             vid_val = (
@@ -3721,8 +3746,36 @@ def reverse_and_reopen_txn(
             ):
                 entries_to_reverse.append(int(cp["posted_entry_id"]))
 
+        # Also locate all active (unreversed) RECLASS:<eid> entries linked to any base posted entry
+        # (including transitive reclasses of reclasses) so reversing & reopening leaves exact $0.00 balances.
+        reclass_entries_to_reverse: List[int] = []
+        seen_entry_ids: set[int] = set(entries_to_reverse)
+        bfs_queue: List[int] = list(entries_to_reverse)
+        while bfs_queue:
+            cur_eid = bfs_queue.pop(0)
+            rc_rows = con.execute(
+                """
+                SELECT je.id
+                FROM journal_entries je
+                WHERE je.reference = ?
+                  AND je.reverses_entry_id IS NULL
+                  AND NOT EXISTS (
+                      SELECT 1 FROM journal_entries rv WHERE rv.reverses_entry_id = je.id
+                  )
+                ORDER BY je.id ASC
+                """,
+                (f"RECLASS:{cur_eid}",),
+            ).fetchall()
+            for rcr in rc_rows:
+                rc_id = int(rcr["id"])
+                if rc_id not in seen_entry_ids:
+                    seen_entry_ids.add(rc_id)
+                    reclass_entries_to_reverse.append(rc_id)
+                    bfs_queue.append(rc_id)
+
         now = _utc_now_iso()
         reopened_ids: List[int] = []
+        reclass_reversal_entry_ids: List[int] = []
         primary_rev_res: Optional[Dict[str, Any]] = None
         primary_rev_entry_id = 0
 
@@ -3788,12 +3841,42 @@ def reverse_and_reopen_txn(
                 )
                 reopened_ids.append(rid)
 
+        for rc_entry_id in reclass_entries_to_reverse:
+            rc_rev_res = _reverse_entry_tx(
+                con,
+                entry_id=rc_entry_id,
+                reversal_date=rdate,
+                reason=f"Cascade reversal of reclass #{rc_entry_id} (parent entry #{posted_entry_id} reopened): {reason_clean}",
+            )
+            rc_rev_id = int(rc_rev_res["entry_id"])
+            reclass_reversal_entry_ids.append(rc_rev_id)
+            orig_rc_links = con.execute(
+                """
+                SELECT bank_txn_id, source_document_id, vendor_id
+                FROM entry_links
+                WHERE entry_id = ?
+                ORDER BY id ASC
+                """,
+                (rc_entry_id,),
+            ).fetchall()
+            for rlk in orig_rc_links:
+                con.execute(
+                    """
+                    INSERT INTO entry_links(
+                        entry_id, bank_txn_id, source_document_id, vendor_id, link_type, created_at
+                    ) VALUES (?, ?, ?, ?, 'reversal', ?)
+                    """,
+                    (rc_rev_id, rlk["bank_txn_id"], rlk["source_document_id"], rlk["vendor_id"], now),
+                )
+
         reopened_ids.sort()
         con.execute("COMMIT")
         in_tx = False
         return {
             "reversal_entry_id": primary_rev_entry_id,
             "reversed_entry_id": posted_entry_id,
+            "reversed_reclass_entry_ids": reclass_entries_to_reverse,
+            "reclass_reversal_entry_ids": reclass_reversal_entry_ids,
             "reopened_bank_txn_ids": reopened_ids,
             "reversal_date": rdate,
             "reason": reason_clean,

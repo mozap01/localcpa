@@ -101,8 +101,8 @@ def resolve_and_validate_ips(
     orig_host = parsed.hostname.strip().lower().strip("[]")
     if not allow_private_lan and not is_loopback_host(orig_host):
         raise ValueError(
-            "Privacy guard: LocalCPA only connects to loopback hosts "
-            "(127.0.0.1 / localhost / ::1) unless allow_private_lan=True for an office RFC-1918 LAN server."
+            f"Privacy guard blocked '{orig_host}' — LocalCPA only connects to AI running on this computer "
+            "(unless Office LAN is enabled)."
         )
 
     # If hostname is a literal IP, validate it before calling getaddrinfo as well
@@ -114,9 +114,12 @@ def resolve_and_validate_ips(
     if literal_ip is not None and not _is_ip_allowed(literal_ip, allow_private_lan=allow_private_lan):
         if allow_private_lan:
             raise ValueError(
-                f"Privacy guard: host '{orig_host}' is not loopback or RFC-1918/ULA private LAN."
+                f"Privacy guard blocked '{orig_host}' — only AI servers on this computer or your private Office LAN are allowed."
             )
-        raise ValueError(f"Privacy guard: host '{orig_host}' is not a loopback address.")
+        raise ValueError(
+            f"Privacy guard blocked '{orig_host}' — LocalCPA only connects to AI running on this computer "
+            "(unless Office LAN is enabled)."
+        )
 
     port = parsed.port or (443 if parsed.scheme == "https" else 80)
     try:
@@ -136,11 +139,12 @@ def resolve_and_validate_ips(
         if not _is_ip_allowed(resolved_ip, allow_private_lan=allow_private_lan):
             if allow_private_lan:
                 raise ValueError(
-                    f"Privacy guard: host '{orig_host}' resolved to disallowed IP '{raw_addr}' "
-                    "(only loopback or RFC-1918/ULA private LAN allowed)."
+                    f"Privacy guard blocked '{orig_host}' (resolved to '{raw_addr}') — "
+                    "only AI servers on this computer or your private Office LAN are allowed."
                 )
             raise ValueError(
-                f"Privacy guard: host '{orig_host}' resolved to non-loopback IP '{raw_addr}'."
+                f"Privacy guard blocked '{orig_host}' (resolved to '{raw_addr}') — "
+                "LocalCPA only connects to AI running on this computer (unless Office LAN is enabled)."
             )
         ip_str = str(resolved_ip)
         if ip_str not in seen_ips:

@@ -159,6 +159,8 @@ from .workspaces import (
 )
 
 MAX_BODY_BYTES = 1_048_576  # 1 MiB for JSON API calls
+MAX_DESKTOP_SAVE_BYTES = 64 * 1024 * 1024  # 64 MiB aligned with desktop_launcher.MAX_SAVE_FILE_BYTES
+_DESKTOP_SAVE_KEEPALIVE_SEC = 10.0
 MAX_UPLOAD_BYTES = 26_214_400  # 25 MiB strictly for CSV statement uploads
 
 STATIC_DIR = Path(__file__).resolve().parent / "static"
@@ -907,8 +909,8 @@ def run_local_llm_chat(
                     clean_content = _format_tool_trace_fallback(tool_trace)
                 else:
                     raise RuntimeError(
-                        f"Local model '{model}' returned an empty response without calling any tools "
-                        "(check model context window or Ollama server status)."
+                        f"The offline AI assistant ('{model}') returned an empty reply — "
+                        "try asking again or check that Private Offline AI is still running in Setup & Connections."
                     )
             out: Dict[str, Any] = {
                 "reply": clean_content,
@@ -1348,6 +1350,7 @@ class LocalCPAServer(ThreadingHTTPServer):
     allowed_hosts: set[str] = set()
     local_llm_manager: Optional[LocalAIRuntimeManager] = None
     local_voice_manager: Optional[LocalVoiceRuntimeManager] = None
+    native_save_handler: Optional[Any] = None
 
     def server_close(self) -> None:
         mgr = self.local_llm_manager
@@ -1374,9 +1377,9 @@ def create_server(
             "LocalCPA is designed for 127.0.0.1 loopback use."
         )
 
-    ldb = Path(ledger_path) if ledger_path else get_default_ledger_path()
-    rdb = Path(rag_path) if rag_path else get_default_rag_db_path()
     ddir = Path(data_dir).expanduser().resolve() if data_dir is not None else None
+    ldb = Path(ledger_path) if ledger_path else (ddir / "ledger.sqlite" if ddir is not None else get_default_ledger_path())
+    rdb = Path(rag_path) if rag_path else (ddir / "rag_index.sqlite" if ddir is not None else get_default_rag_db_path())
     token = secrets.token_urlsafe(32)
     static_root = STATIC_DIR.resolve()
 
@@ -1504,7 +1507,18 @@ def create_server(
                 if p == "/":
                     idx_path = (static_root / "index.html").resolve()
                     html_str = idx_path.read_text(encoding="utf-8")
-                    html = html_str.replace("__LOCAL_CPA_TOKEN__", srv.session_token).encode("utf-8")
+                    is_native = "1" if getattr(self.server, "native_save_handler", None) is not None else "0"
+                    token_meta = f'<meta name="local-cpa-token" content="{srv.session_token}" />'
+                    native_meta = f'<meta name="local-cpa-native-window" content="{is_native}" />'
+                    html_str = html_str.replace(
+                        '<meta name="local-cpa-token" content="__LOCAL_CPA_TOKEN__" />',
+                        f"{token_meta}\n{native_meta}",
+                        1,
+                    )
+                    html_str = html_str.replace("__LOCAL_CPA_TOKEN__", srv.session_token)
+                    if 'name="local-cpa-native-window"' not in html_str:
+                        html_str = html_str.replace("</head>", f"{native_meta}\n</head>", 1)
+                    html = html_str.encode("utf-8")
                     self._send_bytes(
                         html,
                         "text/html; charset=utf-8",
@@ -1525,6 +1539,7 @@ def create_server(
                             "name": "local-cpa",
                             "version": __version__,
                             "allow_shutdown": bool(allow_shutdown),
+                            "native_window": bool(getattr(self.server, "native_save_handler", None) is not None),
                         }
                     )
                     return
@@ -1539,7 +1554,12 @@ def create_server(
                     ]
                     self._send_json({"tools": tools})
                 elif p == "/api/ledger/summary":
-                    self._send_json({"chain": verify_chain(ldb), "trial_balance": trial_balance(ldb)})
+                    if not ldb.is_file():
+                        self._send_json({"initialized": False, "chain": None, "trial_balance": None})
+                    else:
+                        self._send_json(
+                            {"initialized": True, "chain": verify_chain(ldb), "trial_balance": trial_balance(ldb)}
+                        )
                 elif p == "/api/ledger/export":
                     fmt = (qs.get("format", ["beancount"])[0]).lower()
                     if fmt == "beancount":
@@ -1555,10 +1575,52 @@ def create_server(
                 elif p == "/api/rag/stats":
                     self._send_json(rag_stats(rdb))
                 elif p == "/api/llms":
-                    self._send_json({"endpoints": detect_local_llm_endpoints()})
+                    endpoints = detect_local_llm_endpoints()
+                    mgr = getattr(self.server, "local_llm_manager", None)
+                    if mgr is not None:
+                        try:
+                            st = mgr.get_status()
+                        except Exception:
+                            st = {}
+                        managed_url = str(st.get("base_url") or "").strip()
+                        if st.get("state") == "running" and managed_url:
+                            existing_urls = {str(e.get("base_url") or "").rstrip("/") for e in endpoints}
+                            if managed_url.rstrip("/") not in existing_urls:
+                                parsed_m = urllib.parse.urlparse(managed_url)
+                                root_url = f"{parsed_m.scheme}://{parsed_m.netloc}"
+                                ep_name = (
+                                    f"LocalCPA Managed AI ({parsed_m.port})"
+                                    if parsed_m.port
+                                    else "LocalCPA Managed AI"
+                                )
+                                probed = detect_local_llm_endpoints(
+                                    candidates=[
+                                        {
+                                            "name": ep_name,
+                                            "base_url": managed_url,
+                                            "health_url": f"{root_url}/health",
+                                            "models_url": f"{managed_url.rstrip('/')}/models",
+                                        }
+                                    ],
+                                    timeout=0.6,
+                                )
+                                if probed:
+                                    endpoints = probed + endpoints
+                                else:
+                                    active_alias = str(st.get("active_model") or "localcpa")
+                                    endpoints = [
+                                        {
+                                            "name": ep_name,
+                                            "base_url": managed_url,
+                                            "status": "online",
+                                            "models": [active_alias],
+                                        }
+                                    ] + endpoints
+                    self._send_json({"endpoints": endpoints})
                 elif p == "/api/doctor":
                     doc = run_doctor(probe_llms=True, data_dir=ddir)
                     doc["allow_shutdown"] = bool(allow_shutdown)
+                    doc["native_window"] = bool(getattr(self.server, "native_save_handler", None) is not None)
                     self._send_json(doc)
                 elif p == "/api/setup/local-ai":
                     mgr = self.server.local_llm_manager  # type: ignore[attr-defined]
@@ -1846,6 +1908,78 @@ def create_server(
             p = parsed.path
             qs = urllib.parse.parse_qs(parsed.query)
             try:
+                # Dedicated strict-CSP-safe native Save File dialog endpoint (only active in native desktop window)
+                if p == "/api/desktop/save-file":
+                    save_handler = getattr(self.server, "native_save_handler", None)
+                    if save_handler is None:
+                        self._send_json(
+                            {"ok": False, "saved": False, "error": "Native desktop Save dialog is unavailable in browser mode."},
+                            HTTPStatus.FORBIDDEN,
+                        )
+                        return
+                    ctype = (self.headers.get("Content-Type") or "").split(";")[0].strip().lower()
+                    if ctype != "application/octet-stream":
+                        raise _UnsupportedMediaTypeError(
+                            "Content-Type for native Save dialog must be application/octet-stream"
+                        )
+                    clen = self._parse_content_length(MAX_DESKTOP_SAVE_BYTES)
+                    filename = _qs_first(qs, "filename", "localcpa_export.bin") or "localcpa_export.bin"
+                    req_tok = (self.headers.get("X-LocalCPA-Token") or "").strip()
+                    self._body_consumed = True
+                    raw_bytes = self.rfile.read(clen)
+                    if len(raw_bytes) != clen:
+                        self._send_json(
+                            {"ok": False, "saved": False, "error": "Truncated upload payload (short read)."},
+                            HTTPStatus.BAD_REQUEST,
+                        )
+                        return
+
+                    done_evt = threading.Event()
+                    box: Dict[str, Any] = {}
+
+                    def _run_save() -> None:
+                        try:
+                            box["res"] = save_handler(filename, raw_bytes, req_tok)
+                        except Exception as exc:
+                            box["res"] = {"ok": False, "saved": False, "error": str(exc)}
+                        finally:
+                            done_evt.set()
+
+                    threading.Thread(target=_run_save, name="localcpa-save-dialog", daemon=True).start()
+                    keepalive_sec = max(0.01, float(_DESKTOP_SAVE_KEEPALIVE_SEC))
+                    if done_evt.wait(timeout=keepalive_sec):
+                        res = box.get("res") or {"ok": False, "saved": False, "error": "Save dialog failed."}
+                        if res.get("busy"):
+                            status = HTTPStatus.CONFLICT
+                        elif res.get("ok"):
+                            status = HTTPStatus.OK
+                        else:
+                            status = HTTPStatus.BAD_REQUEST
+                        self._send_json(res, status)
+                        return
+
+                    # User is still browsing Finder/Explorer: stream leading JSON whitespace keepalives
+                    # so WKWebView's 60s fetch inactivity timeout never aborts an open Save dialog.
+                    self.close_connection = True
+                    self.send_response(HTTPStatus.OK)
+                    self.send_header("Content-Type", "application/json; charset=utf-8")
+                    self.send_header("X-Content-Type-Options", "nosniff")
+                    self.send_header("Cache-Control", "no-store")
+                    self.send_header("Connection", "close")
+                    self.end_headers()
+                    try:
+                        self.wfile.write(b" ")
+                        self.wfile.flush()
+                        while not done_evt.wait(timeout=keepalive_sec):
+                            self.wfile.write(b" ")
+                            self.wfile.flush()
+                        res = box.get("res") or {"ok": False, "saved": False, "error": "Save dialog failed."}
+                        self.wfile.write(json.dumps(res).encode("utf-8"))
+                        self.wfile.flush()
+                    except OSError:
+                        pass
+                    return
+
                 # Dedicated offline voice-note WAV transcription endpoint (returns editable draft text only; zero auto-post)
                 if p == "/api/voice/transcribe":
                     ctype = (self.headers.get("Content-Type") or "").split(";")[0].strip().lower()
@@ -1939,7 +2073,7 @@ def create_server(
                     pdf_bytes = self.rfile.read(clen)
                     if not pdf_bytes[:5] == PDF_MAGIC:
                         raise _UnsupportedMediaTypeError(
-                            "Invalid PDF upload: payload must begin with '%PDF-' magic bytes."
+                            "That file does not appear to be a valid PDF document. Please select a standard PDF statement downloaded from your bank."
                         )
                     res = import_bank_pdf(
                         slug,
@@ -2655,7 +2789,7 @@ def create_server(
                     self._send_json(mgr.cancel_download())
                 elif p == "/api/setup/local-ai/stop":
                     mgr = self.server.local_llm_manager  # type: ignore[attr-defined]
-                    self._send_json(mgr.stop())
+                    self._send_json(mgr.stop(user_requested=True))
                 elif p == "/api/setup/local-voice/install":
                     vmgr = self.server.local_voice_manager  # type: ignore[attr-defined]
                     res = vmgr.install_async(

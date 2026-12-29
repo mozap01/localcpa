@@ -7,6 +7,7 @@ Zero floating-point literals or external dependencies.
 """
 from __future__ import annotations
 
+import re
 from typing import Dict, Tuple
 
 SUPPORTED_TAX_YEARS: Tuple[int, ...] = (2025, 2026)
@@ -882,19 +883,32 @@ DEFAULT_SCHEDULE_E_TAX_MAP: Dict[str, Dict[str, object]] = {
 
 
 def canonical_template_name(template: str) -> str:
-    """Normalize entity/ledger template aliases to canonical template names."""
-    tpl = str(template or "").strip().lower()
-    if tpl in {"schedule-c-cash", "schedule-c", "sched-c"}:
+    """Normalize entity/ledger template aliases (including human-readable names) to canonical template names."""
+    raw = str(template or "").strip().lower()
+    tpl = re.sub(r"[\s_]+", "-", raw)
+    tpl = re.sub(r"-+", "-", tpl).strip("-")
+    if tpl.startswith("form-"):
+        tpl = tpl[5:]
+    if tpl in {
+        "schedule-c-cash",
+        "schedule-c",
+        "sched-c",
+        "sole-prop",
+        "sole-proprietor",
+        "sole-proprietorship",
+        "single-member-llc",
+        "smllc",
+    }:
         return "schedule-c-cash"
-    if tpl in {"c-corp-1120", "1120", "c-corp", "ccorp"}:
+    if tpl in {"c-corp-1120", "1120", "c-corp", "ccorp", "c-corporation", "1120-c"}:
         return "c-corp-1120"
-    if tpl in {"s-corp-1120s", "1120s", "1120-s", "s-corp"}:
+    if tpl in {"s-corp-1120s", "1120s", "1120-s", "s-corp", "scorp", "s-corporation"}:
         return "s-corp-1120s"
-    if tpl in {"partnership-1065", "1065", "partnership"}:
+    if tpl in {"partnership-1065", "1065", "partnership", "multi-member-llc", "mmllc"}:
         return "partnership-1065"
-    if tpl in {"schedule-e-rental", "schedule-e", "sched-e", "rental"}:
+    if tpl in {"schedule-e-rental", "schedule-e", "sched-e", "rental", "rental-property"}:
         return "schedule-e-rental"
-    if tpl.startswith("gasb"):
+    if tpl.startswith("gasb") or tpl in {"governmental", "municipal"}:
         return "gasb-municipal"
     return "commercial"
 

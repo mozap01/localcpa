@@ -1159,6 +1159,19 @@ def detect_vendor_alias_clusters(
             (f"{eff_year}-01-01", f"{eff_year}-12-31"),
         ).fetchall()
 
+        def _resolve_vid(vid: int) -> int:
+            cur = int(vid)
+            seen_vids: Set[int] = set()
+            while cur in vendor_id_to_name and cur not in seen_vids:
+                seen_vids.add(cur)
+                vname_u = vendor_id_to_name[cur].strip().upper()
+                mapped = alias_to_vendor.get(vname_u)
+                if mapped is not None and mapped in vendor_id_to_name and mapped != cur:
+                    cur = int(mapped)
+                else:
+                    break
+            return cur
+
         for r in tx_rows:
             if r["paired_bank_txn_id"] is not None:
                 continue
@@ -1193,11 +1206,11 @@ def detect_vendor_alias_clusters(
                 else:
                     st["reportable_rail_cents"] += abs_c
             if r["review_vendor_id"] is not None:
-                st["vendor_ids"].add(int(r["review_vendor_id"]))
+                st["vendor_ids"].add(_resolve_vid(int(r["review_vendor_id"])))
             if key in alias_to_vendor:
-                st["vendor_ids"].add(alias_to_vendor[key])
+                st["vendor_ids"].add(_resolve_vid(alias_to_vendor[key]))
             if key in vendor_name_to_id:
-                st["vendor_ids"].add(vendor_name_to_id[key])
+                st["vendor_ids"].add(_resolve_vid(vendor_name_to_id[key]))
 
         # Also include vendors from the `vendors` directory so an unlinked bank payee
         # variant still clusters with an existing vendor record.
@@ -1210,7 +1223,7 @@ def detect_vendor_alias_clusters(
                     "outflow_cents": 0,
                     "reportable_rail_cents": 0,
                     "card_rail_cents": 0,
-                    "vendor_ids": {vid},
+                    "vendor_ids": {_resolve_vid(vid)},
                 }
     finally:
         con.close()
@@ -1419,6 +1432,23 @@ def merge_vendor_aliases(
             vendor_id = int(cur.lastrowid)
             canonical_name = canon_clean
 
+        # Capture any superseded vendor_ids (by alias name or attached to matching posted/unposted rows)
+        # so prior aliases and differently-named vendor records all roll up cleanly in 1099-NEC without
+        # mutating frozen posted txn_review rows (NoCRUD trigger) or the immutable GL hash chain.
+        superseded_vendor_ids: Set[int] = set()
+        if alias_keys:
+            ph = ",".join("?" for _ in alias_keys)
+            for vr in con.execute(
+                f"SELECT id FROM vendors WHERE UPPER(TRIM(name)) IN ({ph}) AND id != ?",
+                [*alias_keys, vendor_id],
+            ).fetchall():
+                superseded_vendor_ids.add(int(vr["id"]))
+            for ar in con.execute(
+                f"SELECT vendor_id FROM payee_aliases WHERE UPPER(TRIM(norm_payee)) IN ({ph}) AND vendor_id != ?",
+                [*alias_keys, vendor_id],
+            ).fetchall():
+                superseded_vendor_ids.add(int(ar["vendor_id"]))
+
         for ak in alias_keys:
             con.execute(
                 "INSERT OR REPLACE INTO payee_aliases(norm_payee, vendor_id) VALUES (?, ?)",
@@ -1427,6 +1457,7 @@ def merge_vendor_aliases(
 
         # Retroactively link unposted txn_review rows whose norm_payee matches any merged alias
         updated_review_txns = 0
+        linked_posted_txns = 0
         if alias_keys:
             ph = ",".join("?" for _ in alias_keys)
             rows = con.execute(
@@ -1442,6 +1473,8 @@ def merge_vendor_aliases(
             ).fetchall()
             for r in rows:
                 bid = int(r["bank_txn_id"])
+                if r["vendor_id"] is not None and int(r["vendor_id"]) != vendor_id:
+                    superseded_vendor_ids.add(int(r["vendor_id"]))
                 before_obj = {"vendor_id": r["vendor_id"]}
                 after_obj = {"vendor_id": vendor_id, "canonical_payee": canonical_name}
                 con.execute(
@@ -1463,6 +1496,62 @@ def merge_vendor_aliases(
                 )
                 updated_review_txns += 1
 
+            # For posted txn_review rows (frozen by NoCRUD trigger), record canonical alias mapping
+            # for any superseded vendor_id attached to those posted rows and log append-only review_events.
+            posted_rows = con.execute(
+                f"""
+                SELECT tr.bank_txn_id, tr.vendor_id, bt.norm_payee
+                FROM txn_review tr
+                JOIN bank_txns bt ON bt.id = tr.bank_txn_id
+                WHERE tr.status = 'posted'
+                  AND UPPER(TRIM(bt.norm_payee)) IN ({ph})
+                  AND COALESCE(tr.vendor_id, -1) != ?
+                """,
+                [*alias_keys, vendor_id],
+            ).fetchall()
+            for pr in posted_rows:
+                bid = int(pr["bank_txn_id"])
+                if pr["vendor_id"] is not None and int(pr["vendor_id"]) != vendor_id:
+                    superseded_vendor_ids.add(int(pr["vendor_id"]))
+                before_obj = {"vendor_id": pr["vendor_id"], "status": "posted"}
+                after_obj = {
+                    "canonical_vendor_id": vendor_id,
+                    "canonical_payee": canonical_name,
+                    "rollup_via": "payee_aliases",
+                }
+                con.execute(
+                    """
+                    INSERT INTO review_events(bank_txn_id, actor, action, before_json, after_json, created_at)
+                    VALUES (?, ?, 'merge_vendor_alias_posted', ?, ?, ?)
+                    """,
+                    (
+                        bid,
+                        actor_clean,
+                        json.dumps(before_obj, sort_keys=True),
+                        json.dumps(after_obj, sort_keys=True),
+                        now,
+                    ),
+                )
+                linked_posted_txns += 1
+
+        if superseded_vendor_ids:
+            sph = ",".join("?" for _ in superseded_vendor_ids)
+            sv_list = sorted(superseded_vendor_ids)
+            for svr in con.execute(
+                f"SELECT name FROM vendors WHERE id IN ({sph})",
+                sv_list,
+            ).fetchall():
+                sname_k = " ".join(str(svr["name"] or "").strip().upper().split())
+                if sname_k:
+                    con.execute(
+                        "INSERT OR REPLACE INTO payee_aliases(norm_payee, vendor_id) VALUES (?, ?)",
+                        (sname_k, vendor_id),
+                    )
+            con.execute(
+                f"UPDATE payee_aliases SET vendor_id = ? WHERE vendor_id IN ({sph})",
+                [vendor_id, *sv_list],
+            )
+
         all_aliases = [
             str(r["norm_payee"])
             for r in con.execute(
@@ -1479,6 +1568,7 @@ def merge_vendor_aliases(
             "merged_aliases": alias_keys,
             "all_aliases": all_aliases,
             "updated_review_txns": updated_review_txns,
+            "linked_posted_txns": linked_posted_txns,
             "actor": actor_clean,
             "updated_at": now,
         }

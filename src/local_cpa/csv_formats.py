@@ -93,12 +93,48 @@ _SUMMARY_DESC_RE = re.compile(
     re.IGNORECASE,
 )
 
+_FOOTER_LABEL_RE = re.compile(
+    r"^\s*(?:"
+    r"(?:grand\s+|sub\s*|account\s+|statement\s+|net\s+|period\s+)?totals?(?:\s+(?:debits?|credits?|withdrawals?|deposits?|charges?|payments?|amount|activity|inflows?|outflows?|transactions?))?"
+    r"|sub-?totals?"
+    r"|(?:beginning|opening|ending|closing|new|previous|prior)\s+balance(?:\s+as\s+of\b.*)?"
+    r"|balance\s+forward"
+    r"|net\s+(?:change|activity|total)"
+    r"|statement\s+summary"
+    r"|summary"
+    r")(?:\s*[:\-].*)?$",
+    re.IGNORECASE,
+)
+
+_SIGN_CURRENCY_SPACE_RE = re.compile(r"^([+-])\s+\$")
+_CURRENCY_SIGN_SPACE_RE = re.compile(r"^\$\s+([+-])")
+
 _DEBIT_TYPE_TOKENS = frozenset({"debit", "dr", "dbit", "withdrawal", "outflow", "check", "charge", "fee", "ach_debit"})
 _CREDIT_TYPE_TOKENS = frozenset({"credit", "cr", "crdt", "deposit", "inflow", "payment", "refund", "ach_credit", "dslip"})
 
 
 def list_bank_csv_presets() -> List[Dict[str, str]]:
     return [dict(p) for p in BANK_CSV_PRESETS]
+
+
+def normalize_csv_line_endings(text: str) -> str:
+    """Normalize UTF-8 BOM, Windows CRLF (`\\r\\n`), and classic Mac CR (`\\r`) line endings to `\\n`."""
+    return str(text).lstrip("\ufeff").replace("\r\n", "\n").replace("\r", "\n")
+
+
+def normalize_money_cell(raw: str) -> str:
+    """Normalize whitespace between sign and `$` (e.g., `'- $49.50'` -> `'-$49.50'`)."""
+    s = (raw or "").strip()
+    if not s:
+        return s
+    if s.startswith("(") and s.endswith(")"):
+        inner = s[1:-1].strip()
+        inner = _SIGN_CURRENCY_SPACE_RE.sub(r"\1$", inner)
+        inner = _CURRENCY_SIGN_SPACE_RE.sub(r"$\1", inner)
+        return f"({inner})"
+    s = _SIGN_CURRENCY_SPACE_RE.sub(r"\1$", s)
+    s = _CURRENCY_SIGN_SPACE_RE.sub(r"$\1", s)
+    return s
 
 
 def _collapse_ws(s: str) -> str:
@@ -119,7 +155,7 @@ def _is_wells_fargo_headerless_row(row: List[str]) -> bool:
     dt = _parse_any_date(row[0])
     if dt is None:
         return False
-    amt, st = _parse_money_cell(row[1], allow_blank=False)
+    amt, st = _parse_money_cell(normalize_money_cell(row[1]), allow_blank=False)
     if amt is None or st != "ok":
         return False
     # In Wells Fargo 5-col, col[-1] (or col[4]) is description text
@@ -219,10 +255,57 @@ def preprocess_bank_csv(
             f"Unknown csv_preset {preset!r}. Valid presets: {sorted(VALID_BANK_PRESETS)}"
         )
 
-    raw_rows = list(csv.reader(io.StringIO(csv_text)))
+    clean_text = normalize_csv_line_endings(csv_text)
+    if "\x00" in clean_text:
+        raise ValueError(
+            "Could not read this file as a comma-separated CSV (binary or unsupported encoding detected). "
+            "Please export a standard UTF-8 comma-separated (.csv) statement from your bank."
+        )
+    try:
+        raw_rows = list(csv.reader(io.StringIO(clean_text)))
+    except csv.Error as exc:
+        raise ValueError(
+            "Could not read this file as a comma-separated CSV. "
+            "Please export a standard UTF-8 comma-separated (.csv) statement from your bank."
+        ) from exc
     non_blank_indices = [idx for idx, r in enumerate(raw_rows) if any((c or "").strip() for c in r)]
     if not non_blank_indices:
         raise ValueError("CSV content is empty.")
+
+    # Detect semicolon (;) or tab (\t) delimited exports when comma parsing finds no multi-column header
+    detected_delimiter = ","
+    has_comma_header = any(
+        _looks_like_real_header_row(raw_rows[i]) or _is_wells_fargo_headerless_row(raw_rows[i])
+        for i in non_blank_indices[:30]
+    )
+    if not has_comma_header:
+        sample_single_cells = [raw_rows[i][0] for i in non_blank_indices[:30] if len(raw_rows[i]) == 1]
+        if sample_single_cells:
+            for cand_delim in ("\t", ";"):
+                if not any(cand_delim in cell for cell in sample_single_cells):
+                    continue
+                try:
+                    alt_rows = list(csv.reader(io.StringIO(clean_text), delimiter=cand_delim))
+                except csv.Error:
+                    continue
+                alt_non_blank = [idx for idx, r in enumerate(alt_rows) if any((c or "").strip() for c in r)]
+                if not alt_non_blank:
+                    continue
+                alt_has_header = any(
+                    _looks_like_real_header_row(alt_rows[i]) or _is_wells_fargo_headerless_row(alt_rows[i])
+                    for i in alt_non_blank[:30]
+                )
+                first_alt_len = len(alt_rows[alt_non_blank[0]])
+                consistent_alt = (
+                    first_alt_len >= 2
+                    and len(alt_non_blank) >= 2
+                    and all(len(alt_rows[i]) == first_alt_len for i in alt_non_blank[: min(3, len(alt_non_blank))])
+                )
+                if alt_has_header or consistent_alt:
+                    raw_rows = alt_rows
+                    non_blank_indices = alt_non_blank
+                    detected_delimiter = cand_delim
+                    break
 
     first_row = raw_rows[non_blank_indices[0]]
 
@@ -259,14 +342,14 @@ def preprocess_bank_csv(
                 break
 
     preamble_stripped = header_idx
-    if header_idx > 0:
+    if header_idx > 0 or detected_delimiter != ",":
         out_buf = io.StringIO()
         writer = csv.writer(out_buf, lineterminator="\n")
         for r in raw_rows[header_idx:]:
             writer.writerow(r)
         normalized_text = out_buf.getvalue()
     else:
-        normalized_text = csv_text
+        normalized_text = clean_text
 
     headers = [c.strip() for c in raw_rows[header_idx] if c is not None]
     detected = _detect_format_from_headers(headers, clean_preset)
@@ -304,15 +387,59 @@ def preprocess_bank_csv(
     }
 
 
+def _is_summary_footer_row(
+    row: Dict[str, Any],
+    desc: str,
+    headers_lower_map: Dict[str, str],
+    raw_date: Optional[str] = None,
+) -> bool:
+    """Return True if a row has no valid date and carries a summary/footer label (Total, Subtotal, Ending Balance, etc.)."""
+    if raw_date is None:
+        date_h = None
+        for dk in (
+            "date",
+            "post date",
+            "posted date",
+            "posting date",
+            "transaction date",
+            "trans date",
+            "created (utc)",
+            "available on (utc)",
+        ):
+            if dk in headers_lower_map:
+                date_h = headers_lower_map[dk]
+                break
+        date_str = (row.get(date_h) or "").strip() if date_h else ""
+    else:
+        date_str = (raw_date or "").strip()
+
+    if date_str and _parse_any_date(date_str) is not None:
+        return False
+
+    if date_str and _FOOTER_LABEL_RE.match(date_str):
+        return True
+    if not date_str:
+        if desc and _FOOTER_LABEL_RE.match(desc):
+            return True
+        for k, v in row.items():
+            if k is None:
+                continue
+            cell = _collapse_ws(str(v or ""))
+            if cell and _FOOTER_LABEL_RE.match(cell):
+                return True
+    return False
+
+
 def enrich_and_filter_row(
     row: Dict[str, Any],
     *,
     detected_format: str,
     raw_desc: str,
     headers_lower_map: Dict[str, str],
+    raw_date: Optional[str] = None,
 ) -> Tuple[bool, str]:
     """
-    Apply format-aware row filtering (Pending / Failed / Cancelled / Beginning Balance rows)
+    Apply format-aware row filtering (Pending / Failed / Cancelled / Beginning Balance / Summary Footer rows)
     and description enrichment (Check numbers, PayPal Name+Type, Mercury Bank Description,
     Stripe/PayPal Gross & Fee annotation).
 
@@ -325,6 +452,10 @@ def enrich_and_filter_row(
         amt_h = headers_lower_map.get("amount") or headers_lower_map.get("net")
         if amt_h and not (row.get(amt_h) or "").strip():
             return (True, desc)
+
+    # 1b. Skip trailing summary/footer rows (empty/non-date + Total/Subtotal/Ending Balance label)
+    if _is_summary_footer_row(row, desc, headers_lower_map, raw_date=raw_date):
+        return (True, desc)
 
     # 2. Filter unsettled / failed / cancelled status rows (Citi, Mercury, PayPal, Stripe, etc.)
     status_h = headers_lower_map.get("status")
@@ -366,8 +497,8 @@ def enrich_and_filter_row(
         gross_h = headers_lower_map.get("gross") or headers_lower_map.get("amount")
         fee_h = headers_lower_map.get("fee")
         if gross_h and fee_h and headers_lower_map.get("net"):
-            g_val, g_st = _parse_money_cell(row.get(gross_h) or "", allow_blank=True)
-            f_val, f_st = _parse_money_cell(row.get(fee_h) or "", allow_blank=True)
+            g_val, g_st = _parse_money_cell(normalize_money_cell(row.get(gross_h) or ""), allow_blank=True)
+            f_val, f_st = _parse_money_cell(normalize_money_cell(row.get(fee_h) or ""), allow_blank=True)
             if g_st == "ok" and f_st == "ok" and g_val is not None and f_val is not None and f_val != Decimal("0.00"):
                 desc = f"{desc} [Gross {fmt_money(g_val)}, Fee {fmt_money(f_val)}]".strip()
 

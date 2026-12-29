@@ -11,6 +11,14 @@ Every release that touches desktop packaging, Web UI static assets, MCP/CLI entr
 PYTHONPATH=src python3 -m unittest discover -s tests -v
 ```
 
+### 1b. Live Headless Chrome Web UI E2E Test Suite (Zero Third-Party Dependencies)
+Boots an ephemeral `127.0.0.1` LocalCPA server with an isolated temp `data_dir` and verifiable mock `native_save_handler`, then drives local Google Chrome via pure-stdlib CDP through all 5 core user journeys (4-viewport light/dark fresh launch, Apex Plumbing Demo Agent View + native `.zip`/`.xlsx` saves, Chase CSV `$0.00` tie-out vs `$1.00` variance honesty & cross-client state isolation, Setup & Connections modal, and Classic View Dark Mode across all 7 tabs including `Manual / GASB Ledger`) asserting `0` JS errors, `0` CSP violations, `0` unexpected 4xx/5xx HTTP errors, and `0px` horizontal overflow:
+```bash
+deployments/test_ui_e2e_chrome.py --strict
+# Optional: save step screenshots for visual inspection
+deployments/test_ui_e2e_chrome.py --strict --screenshots /tmp/localcpa-e2e-shots
+```
+
 ### 2. Local Native macOS `.app` & `.dmg` Build + Automated E2E Smoke Test
 Builds `dist/LocalCPA.app` (and `dist/LocalCPA-*-macos-arm64.dmg` with `--dmg`) inside an isolated Python 3.12 venv (with `pyinstaller`, `pywebview>=5.0`, and MIT `pdfplumber`) and verifies `[window=native]`, `doctor`, live `/api/health`, `/static/favicon.ico`, `/api/smb/seed-demo`, `/api/smb/reports/workpapers.xlsx`, `/api/smb/packet`, clean `/api/shutdown`, and 73-tool MCP JSON-RPC:
 ```bash
@@ -43,6 +51,7 @@ What `test_windows_utm.sh` + `win_guest_verify.ps1` verify automatically inside 
 - Optional `--launch-gui` flag launches `LocalCPA.exe` in the interactive Windows desktop session for visual/Save-dialog click-through
 
 ## Files
+- [test_ui_e2e_chrome.py](test_ui_e2e_chrome.py) — Zero-dependency headless Chrome CDP end-to-end Web UI test suite (4-viewport fresh launch, Apex Plumbing Demo Agent View + native save verification, tie-out variance honesty & cross-client isolation, Setup & Connections modal, and all 7 Classic View tabs)
 - [test_macos_app.sh](test_macos_app.sh) — Isolated macOS `.app` build & automated HTTP/MCP smoke harness
 - [test_windows_utm.sh](test_windows_utm.sh) — macOS host driver that transfers an installer over the local UTM vmnet bridge (SHA-256 verified) and executes `win_guest_verify.ps1` inside the VM via `utmctl`
 - [win_guest_verify.ps1](win_guest_verify.ps1) — Zero-Python PowerShell end-to-end verification suite (runs inside UTM or on any physical Windows 10/11 PC)

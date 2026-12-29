@@ -716,13 +716,19 @@ def audit_prior_bookkeeper(
     bs = balance_sheet(clean_slug, as_of=edate, fiscal_year_start=sdate, data_dir=data_dir)
     lead = entity_lead_sheet(clean_slug, tax_year=yr, start_date=sdate, end_date=edate, template=ws_tpl, data_dir=data_dir)
 
-    blockers = readiness.get("blockers") or {}
-    unposted_open_count = (
-        int(blockers.get("needs_review_count", 0))
-        + int(blockers.get("ready_unposted_count", 0))
-        + int(blockers.get("ask_client_count", 0))
+    raw_counts = readiness.get("counts")
+    raw_blockers = readiness.get("blockers")
+    counts = (
+        raw_counts
+        if isinstance(raw_counts, dict)
+        else (raw_blockers if isinstance(raw_blockers, dict) else {})
     )
-    unreconciled_batches = int(blockers.get("unreconciled_batches_count", 0))
+    unposted_open_count = (
+        int(counts.get("needs_review_count", 0))
+        + int(counts.get("ready_unposted_count", 0))
+        + int(counts.get("ask_client_count", 0))
+    )
+    unreconciled_batches = int(counts.get("unreconciled_batches_count", 0))
     rebuild_reconciled = bool(chain.get("valid")) and unposted_open_count == 0 and unreconciled_batches == 0
 
     synonym_lookup = _build_synonym_lookup(accounts_by_code, tax_map)
@@ -1108,7 +1114,7 @@ def audit_prior_bookkeeper(
         "rebuild_baseline": {
             "chain_valid": bool(chain.get("valid")),
             "head_hash": str(chain.get("head_hash") or "GENESIS"),
-            "readiness_verdict": readiness.get("readiness_verdict"),
+            "readiness_verdict": readiness.get("verdict") or readiness.get("readiness_verdict"),
             "unposted_open_count": unposted_open_count,
             "unreconciled_batches_count": unreconciled_batches,
             "rebuild_fully_reconciled": rebuild_reconciled,

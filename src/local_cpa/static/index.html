@@ -198,12 +198,12 @@
                 <input id="ag-file-input" type="file" accept=".csv,.pdf,text/csv,application/pdf" class="sr-only" />
                 <span id="ag-file-label">Click or drop a Chase, BofA, Amex, Wells Fargo CSV or PDF</span>
               </div>
-              <div class="privacy-trust-badge" role="note">100% Local (127.0.0.1) · Zero bytes uploaded · IRC § 7216-safe</div>
+              <div class="privacy-trust-badge" role="note">100% On This Computer · Zero bytes uploaded · IRC § 7216-safe</div>
             </div>
             <div class="span-2 btn-row">
               <button type="submit" class="btn-pop" id="ag-btn-import">Import Statement</button>
             </div>
-            <p class="span-2 hint ag-import-hint">Leave balances blank to preview transactions immediately, or enter statement opening &amp; closing balances to verify an exact $0.00 tie-out. <button type="button" class="link-btn" data-open-support="1">Bank CSV didn't parse?</button></p>
+            <p class="span-2 hint ag-import-hint">Leave balances blank to preview transactions immediately, or enter statement opening &amp; closing balances to verify an exact $0.00 tie-out. <button type="button" class="link-btn" data-open-support="1">Bank CSV didn't import cleanly?</button></p>
           </form>
           <div id="ag-import-result" class="mt-10 hidden"></div>
         </div>
@@ -213,8 +213,8 @@
             <h2>Decisions Needing Your Call</h2>
             <div class="btn-row">
               <span class="paper-pill warn" id="ag-needs-pill">0 left</span>
-              <button type="button" class="btn-pop-sec" id="ag-btn-ai-classify">Suggest with Local AI</button>
-              <button type="button" class="btn-pop" id="ag-btn-post-ready">Post Ready (<span id="ag-ready-count">0</span>)</button>
+              <button type="button" class="btn-pop-sec" id="ag-btn-ai-classify" title="Turn on Private Offline AI in Setup &amp; Connections to use AI category suggestions">Suggest with Local AI</button>
+              <button type="button" class="btn-pop" id="ag-btn-post-ready" disabled title="Approve at least one decision card below before posting to the ledger">Post Ready (<span id="ag-ready-count">0</span>)</button>
             </div>
           </div>
           <div id="ag-decision-banner" class="banner banner-ok hidden mb-10"></div>
@@ -224,7 +224,7 @@
         <div class="paper-card" id="agent-ask-card">
           <div class="paper-card-head">
             <h2>Ask Your Local Assistant</h2>
-            <span class="paper-pill ok">Read-Only · 127.0.0.1</span>
+            <span class="paper-pill ok">Read-Only · On This Computer</span>
           </div>
           <div id="ag-ask-offline-hint" class="ai-inline-cta hidden">
             <span class="hint">Optional: "Ask" and "Suggest with Local AI" use the free offline AI add-on. Tie-outs, review cards, reports, and Excel/.zip exports work without it.</span>
@@ -329,7 +329,7 @@
       <div class="card-head">
         <div>
           <h2>Firm Overview — All Client Workspaces</h2>
-          <p class="hint">Click any client row to open its isolated SQLite workspace (`~/.local-cpa/books/&lt;slug&gt;/books.sqlite`).</p>
+          <p class="hint">Click any client row to open its isolated client data file (<code>~/.local-cpa/books/&lt;slug&gt;/books.sqlite</code>).</p>
         </div>
         <div class="btn-row">
           <button type="button" class="btn btn-accent-sm" id="btn-seed-demo" data-action="seed-demo">Load Sample Client (Apex Plumbing Demo)</button>
@@ -490,9 +490,9 @@
             <div class="span-2">
               <div id="csv-dropzone" class="dropzone" tabindex="0">
                 <input id="csv-file-input" type="file" accept=".csv,.pdf,text/csv,application/pdf" class="sr-only" />
-                <span id="csv-file-label">Drop statement CSV or digital PDF here or click to browse (max 25 MiB)</span>
+                <span id="csv-file-label">Drop statement CSV or digital PDF here or click to browse (max 25 MB)</span>
               </div>
-              <div class="privacy-trust-badge" role="note">100% Local (127.0.0.1) · Zero bytes uploaded · IRC § 7216-safe</div>
+              <div class="privacy-trust-badge" role="note">100% On This Computer · Zero bytes uploaded · IRC § 7216-safe</div>
             </div>
             <div class="span-2">
               <button type="submit" class="btn btn-primary">Import &amp; Tie Out Statement</button>
@@ -606,9 +606,9 @@
           <div class="span-2">
             <div id="receipt-dropzone" class="dropzone" tabindex="0">
               <input id="receipt-file-input" type="file" accept=".pdf,.png,.jpg,.jpeg,application/pdf,image/png,image/jpeg" class="sr-only" />
-              <span id="receipt-file-label">Drop receipt (PDF / PNG / JPG) here or click to browse (max 25 MiB)</span>
+              <span id="receipt-file-label">Drop receipt (PDF / PNG / JPG) here or click to browse (max 25 MB)</span>
             </div>
-            <div class="privacy-trust-badge" role="note">100% Local (127.0.0.1) · Zero bytes uploaded · IRC § 7216-safe</div>
+            <div class="privacy-trust-badge" role="note">100% On This Computer · Zero bytes uploaded · IRC § 7216-safe</div>
           </div>
           <div class="span-2">
             <button type="submit" class="btn btn-primary">Upload Receipt &amp; Find Matches</button>
@@ -673,7 +673,7 @@
             <button type="button" class="btn btn-sec" id="btn-recon-compute">1. Compute Tie-Out</button>
             <button type="button" class="btn btn-sec" id="btn-recon-draft">Save Draft (Preparer)</button>
             <button type="button" class="btn btn-sec" id="btn-recon-signoff">Reviewer Sign-Off</button>
-            <button type="button" class="btn btn-primary" id="btn-recon-finalize" disabled>2. Finalize &amp; Sign Off</button>
+            <button type="button" class="btn btn-primary" id="btn-recon-finalize" disabled title="Run Step 1 (Compute Tie-Out) first and resolve any variance or unposted rows to unlock Finalize">2. Finalize &amp; Sign Off</button>
           </div>
         </form>
         <div id="recon-result-box" class="mt-14"></div>
@@ -857,8 +857,8 @@
         </div>
 
         <div class="card">
-          <h2>Year-End CPA Workpaper Packet (`.zip`) &amp; Ask-Client Export</h2>
-          <p class="hint">Generates a deterministic `.zip` binder with Schedule C Lead Sheet, P&amp;L, Balance Sheet, Trial Balance, GL CSV, Reconciliations, 1099-NEC Worksheet, Open Questions, Beancount ledger, and SHA-256 `MANIFEST.json` bound to `head_hash`.</p>
+          <h2>Year-End CPA Workpaper Packet (.zip) &amp; Ask-Client Export</h2>
+          <p class="hint">Generates a deterministic <code>.zip</code> binder with Schedule C Lead Sheet, P&amp;L, Balance Sheet, Trial Balance, GL CSV, Reconciliations, 1099-NEC Worksheet, Open Questions, Beancount ledger, and tamper-checked Verification ID (<code>MANIFEST.json</code>).</p>
           <div class="btn-row mb-12">
             <select id="packet-year" aria-label="Packet Tax Year">
               <option value="2026">TY 2026</option>
@@ -889,13 +889,13 @@
       <div class="card-head">
         <div>
           <h2>Ask LocalCPA — Private Local LLM Q&amp;A (Read-Only by Default)</h2>
-          <p class="hint">Connects strictly to this computer (<code>127.0.0.1</code> / <code>localhost</code>) by default (ignores HTTP proxies and blocks redirects). When a client is selected, uses a compact 8-tool read-only SMB toolbelt tuned for laptop-sized models.</p>
+          <p class="hint">Connects strictly to this computer by default (ignores HTTP proxies and blocks redirects). When a client is selected, uses a compact 8-tool read-only SMB toolbelt tuned for laptop-sized models.</p>
         </div>
         <span class="badge-info" id="ask-scope-badge">Scope: Institutional / Firm View</span>
       </div>
       <div class="grid-2 mb-10">
         <div>
-          <label for="llm-url">Local Endpoint (127.0.0.1 or opt-in Office LAN)</label>
+          <label for="llm-url">Local Endpoint (This Computer or opt-in Office LAN)</label>
           <input id="llm-url" type="text" value="http://127.0.0.1:11434/v1" />
         </div>
         <div>
@@ -938,7 +938,7 @@
       <label for="chat-input">Ask an accounting, Schedule C, 1099-NEC, 1040-ES, GASB, or Single Audit question (Cmd/Ctrl+Enter to send)</label>
       <div class="voice-draft-bar hidden" data-voice-bar="chat-input">
         <button type="button" class="btn btn-sec btn-voice-record" data-voice-target="chat-input">Speak Question</button>
-        <button type="button" class="btn btn-sec btn-voice-upload" data-voice-target="chat-input">Upload Audio Note</button>
+        <button type="button" class="btn btn-sec btn-voice-upload" data-voice-target="chat-input">Upload Voice Memo</button>
         <span class="voice-live-pill hidden" data-voice-live="chat-input">
           <strong data-voice-timer="chat-input">0:00 / 1:00</strong>
           <progress class="voice-meter" max="100" value="0" data-voice-meter="chat-input"></progress>
@@ -1322,22 +1322,22 @@
               <tbody>
                 <tr>
                   <td><strong>Standard Windows Office Laptop</strong> (ThinkPad, Dell Latitude, HP — no NVIDIA card) or <strong>8–12 GB Mac</strong></td>
-                  <td><code>LocalCPA-Qwen3.5-4B</code> (2.6 GB · 295/336 core) or <code>qwen3:4b</code></td>
+                  <td><code>LocalCPA-Qwen3.5-4B</code> (2.6 GB · Compact) or <code>qwen3:4b</code></td>
                   <td><button type="button" class="btn btn-sec" data-copy-ollama="ollama run hf.co/mzeidan/LocalCPA-Qwen3.5-4B-v0.1-GGUF">Copy 4B Command</button></td>
                 </tr>
                 <tr>
                   <td><strong>16 GB Apple Mac</strong> (M4 Mac Mini, MacBook Air/Pro) or <strong>8 GB NVIDIA RTX PC</strong> (3060 Ti / 4060 / 5060)</td>
-                  <td><code>LocalCPA-Qwen3.5-9B</code> (5.3 GB · 318/336 core, 70/70 MessyDocs)</td>
+                  <td><code>LocalCPA-Qwen3.5-9B</code> (5.3 GB · Standard)</td>
                   <td><button type="button" class="btn btn-sec" data-copy-ollama="ollama run hf.co/mzeidan/LocalCPA-Qwen3.5-9B-v0.3.5-GGUF">Copy 9B Command</button></td>
                 </tr>
                 <tr>
                   <td><strong>24–36 GB Apple Mac</strong> (Mac Mini, MacBook Pro) or <strong>16 GB NVIDIA RTX PC</strong> (4060 Ti 16GB / 4070 Ti / 5070 Ti)</td>
-                  <td><code>LocalCPA-Qwen3.6-18B-A3B</code> (10.7 GB MoE · 321/336 core)</td>
+                  <td><code>LocalCPA-Qwen3.6-18B-A3B</code> (10.7 GB · Pro)</td>
                   <td><button type="button" class="btn btn-sec" data-copy-ollama="ollama run hf.co/mzeidan/LocalCPA-Qwen3.6-18B-A3B-v0.2-GGUF">Copy 18B Command</button></td>
                 </tr>
                 <tr>
                   <td><strong>48 GB+ Mac Studio / MacBook Pro</strong> or <strong>24–32 GB NVIDIA RTX Workstation</strong> (3090 / 4090 / 5090)</td>
-                  <td><code>LocalCPA-Muse-Glimmer-1.5-30B</code> (16.5 GB · 326/336 core, 24/24 TaxBench)</td>
+                  <td><code>LocalCPA-Muse-Glimmer-1.5-30B</code> (16.5 GB · Workstation)</td>
                   <td><button type="button" class="btn btn-sec" data-copy-ollama="ollama run hf.co/mzeidan/LocalCPA-Muse-Glimmer-1.5-30B-v0.2-GGUF:UD-Q4_K_XL">Copy 30B Command</button></td>
                 </tr>
               </tbody>
@@ -1365,7 +1365,7 @@ Connect to LocalCPA's local MCP server using:
 Once connected, confirm you see LocalCPA tools (like smb_list_workspaces) and tell me the local data folder path. If you are a web chat without local tool access, say so clearly and do not make up numbers. Start with the built-in fake Apex Plumbing Demo (or my policy-approved books), keep journal entries draft-only unless I explicitly approve posting, and never ask me to upload unconsented live client PII to cloud chat (IRC 7216).</pre>
         <div class="btn-row mt-10">
           <button type="button" class="btn btn-primary" id="btn-setup-copy-prompt">Copy Prompt for Your AI Agent</button>
-          <button type="button" class="btn btn-sec" id="btn-setup-copy-grok">Copy Raw MCP Command</button>
+          <button type="button" class="btn btn-sec" id="btn-setup-copy-grok">Copy Connection Command</button>
         </div>
         <div id="setup-action-result" class="mt-10 hidden"></div>
       </div>
@@ -1389,9 +1389,9 @@ Once connected, confirm you see LocalCPA tools (like smb_list_workspaces) and te
 
     <details class="mt-10" id="setup-support-details">
       <summary class="hint">Help, Feedback &amp; Redacted Support Diagnostics</summary>
-      <p class="hint mt-10">LocalCPA sends zero automatic telemetry. If a bank or credit-union CSV didn't parse or something felt rough, copy the redacted report below (zero client names, file paths, or numbers) and open an issue at <code>github.com/mozap01/localcpa/issues</code> or message <code>@mozap01</code> on X.</p>
+      <p class="hint mt-10">LocalCPA sends zero automatic telemetry. If a bank or credit-union CSV didn't import cleanly or something felt rough, copy the redacted report below (zero client names, file paths, or numbers) and open an issue at <code>github.com/mozap01/localcpa/issues</code> or message <code>@mozap01</code> on X.</p>
       <div id="setup-doctor-summary" class="mt-10 mb-10">
-        <p class="hint">Checking your local LocalCPA vault, PDF support, offline AI, and Claude Desktop status...</p>
+        <p class="hint">Checking your local data folder, PDF support, offline AI, and Claude Desktop status...</p>
       </div>
       <div class="btn-row">
         <button type="button" class="btn btn-sec" id="btn-setup-copy-diag">Copy Redacted Support Report</button>
