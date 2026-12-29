@@ -562,7 +562,7 @@ class TestRedTeamDesktopRuntime(unittest.TestCase):
         # 1. Custom --data-dir outside $HOME never leaks firm/client folder name
         rep_custom = build_redacted_support_report(
             {
-                "version": "0.6.4",
+                "version": "0.6.5",
                 "platform": "macOS",
                 "python": "3.13.0",
                 "frozen_binary": False,
@@ -581,7 +581,7 @@ class TestRedTeamDesktopRuntime(unittest.TestCase):
         # Default data dir under $HOME preserves <HOME>/.local-cpa
         rep_default = build_redacted_support_report(
             {
-                "version": "0.6.4",
+                "version": "0.6.5",
                 "data_dir": str(Path.home() / ".local-cpa"),
             }
         )

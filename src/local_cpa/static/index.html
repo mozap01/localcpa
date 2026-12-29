@@ -26,10 +26,12 @@
     <span class="pill pill-ok" title="Offline · On This PC Only (IRC § 7216 Safe)">100% Offline</span>
     <button type="button" class="pill pill-ai-cta pill-btn hidden" id="pill-ai-status" data-open-offline-ai="1" title="Manage Offline AI &amp; Voice Notes">Offline AI</button>
     <span class="pill pill-neutral hidden" id="pill-chain-status">Firm View</span>
+    <button type="button" class="btn-view-toggle btn-howto-cta" id="btn-open-howto" title="60-second LocalCPA walkthrough">How to Use</button>
     <button type="button" class="btn-view-toggle btn-setup-cta" id="btn-open-setup">Setup &amp; Connections</button>
     <details class="topbar-menu" id="topbar-menu">
       <summary class="btn topbar-menu-btn" aria-label="More options" title="More options">⋯</summary>
       <div class="topbar-menu-pop">
+        <button type="button" class="topbar-menu-item" id="btn-menu-howto" data-open-howto="1">How to Use</button>
         <button type="button" class="topbar-menu-item" id="btn-toggle-theme">Dark Mode</button>
         <button type="button" class="topbar-menu-item" id="btn-toggle-view-mode">Classic View</button>
         <button type="button" class="topbar-menu-item hidden" id="btn-stop-server">Stop LocalCPA</button>
@@ -73,7 +75,7 @@
       </div>
     </div>
 
-    <p class="hint empty-footer-hint">Switch options anytime in <strong>Setup &amp; Connections</strong> above. Bank statement didn't import cleanly? <button type="button" class="link-btn" data-open-support="1">Help &amp; Feedback</button></p>
+    <p class="hint empty-footer-hint">New here? <button type="button" class="link-btn" data-open-howto="1">How to Use (60s Guide)</button> · Switch options anytime in <strong>Setup &amp; Connections</strong> above. Bank statement didn't import cleanly? <button type="button" class="link-btn" data-open-support="1">Help &amp; Feedback</button></p>
   </div>
 
   <div id="agent-active-body" class="hidden">
@@ -1400,6 +1402,57 @@ Once connected, confirm you see LocalCPA tools (like smb_list_workspaces) and te
       </div>
       <div id="setup-support-result" class="mt-10 hidden"></div>
     </details>
+  </div>
+</div>
+
+<!-- MODAL: HOW TO USE (60-SECOND OPT-IN WALKTHROUGH) -->
+<div id="howto-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="howto-modal-title">
+  <div class="modal-card modal-wide">
+    <div class="card-head">
+      <h2 id="howto-modal-title">How to Use LocalCPA (60-Second Walkthrough)</h2>
+      <button type="button" class="btn-close" data-close-modal="howto-modal" aria-label="Close">×</button>
+    </div>
+    <p class="hint mb-12">Four plain-English steps from messy bank statements to reconciled double-entry books and tax-ready CPA workpapers. Everything runs locally on this computer with exact penny math and zero cloud uploads.</p>
+
+    <div class="howto-steps-grid">
+      <article class="howto-step-card">
+        <div class="howto-step-head">
+          <span class="howto-step-badge">Step 1</span>
+          <h3 class="howto-step-title">Import &amp; Tie Out to $0.00</h3>
+        </div>
+        <p class="howto-step-desc">Load Chase, BofA, Amex, or Wells Fargo CSV/PDF bank or card statements. LocalCPA verifies <code>opening + sum == closing</code> to the exact penny and catches cross-batch duplicates automatically while keeping legitimate same-day repeat charges.</p>
+      </article>
+
+      <article class="howto-step-card">
+        <div class="howto-step-head">
+          <span class="howto-step-badge">Step 2</span>
+          <h3 class="howto-step-title">Review Payee Cards (Draft-Only Safety)</h3>
+        </div>
+        <p class="howto-step-desc">Work through grouped vendor cards, split mixed receipts or personal draws, and park mystery items in Open Items for your client. Nothing ever auto-posts to the immutable ledger until you explicitly approve.</p>
+      </article>
+
+      <article class="howto-step-card">
+        <div class="howto-step-head">
+          <span class="howto-step-badge">Step 3</span>
+          <h3 class="howto-step-title">Optional AI (Your Rules, Zero Lock-In)</h3>
+        </div>
+        <p class="howto-step-desc">Exact math tie-outs and exports work with zero AI. Add a 1-click <strong>Offline Local Model</strong> (100% on your Mac/PC, IRC 7216-safe) or connect <strong>Claude / Grok / Gemini</strong> via MCP for the demo or consented work.</p>
+      </article>
+
+      <article class="howto-step-card">
+        <div class="howto-step-head">
+          <span class="howto-step-badge">Step 4</span>
+          <h3 class="howto-step-title">Export Tax Workpapers &amp; CPA Binder</h3>
+        </div>
+        <p class="howto-step-desc">Generate Schedule C Lead Sheets, <code>1099-NEC</code> prep worksheets ($600 TY25 / $2,000 TY26), <code>1040-ES</code> planning worksheets, and a hash-verified year-end CPA <code>.zip</code> binder. Switch to <strong>Classic View</strong> anytime in the <code>⋯</code> menu for full GAAP/GASB/Single Audit &amp; ledger tables.</p>
+      </article>
+    </div>
+
+    <div class="howto-actions">
+      <button type="button" class="btn btn-primary" id="btn-howto-seed-demo">Try It on Apex Plumbing Demo</button>
+      <button type="button" class="btn btn-sec" id="btn-howto-open-setup">Open Setup &amp; Connections</button>
+      <button type="button" class="btn btn-sec howto-close-btn" data-close-modal="howto-modal">Close</button>
+    </div>
   </div>
 </div>
 </body>

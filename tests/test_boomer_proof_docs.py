@@ -605,6 +605,77 @@ class TestStaticSiteAEO(unittest.TestCase):
             "https://localcpa.app",
         )
 
+    def test_howto_walkthrough_modal_and_public_page(self) -> None:
+        html = _read("src/local_cpa/static/index.html")
+        css = _read("src/local_cpa/static/styles.css")
+        js = _read("src/local_cpa/static/app.js")
+
+        # In-app How to Use triggers & dialog semantics
+        for marker in (
+            'id="btn-open-howto"',
+            'id="btn-menu-howto"',
+            'data-open-howto="1"',
+            'id="howto-modal"',
+            'aria-labelledby="howto-modal-title"',
+            'id="btn-howto-seed-demo"',
+            'id="btn-howto-open-setup"',
+            'data-close-modal="howto-modal"',
+            "Import &amp; Tie Out to $0.00",
+            "Review Payee Cards (Draft-Only Safety)",
+            "Optional AI (Your Rules, Zero Lock-In)",
+            "Export Tax Workpapers &amp; CPA Binder",
+            "Try It on Apex Plumbing Demo",
+            "Open Setup &amp; Connections",
+        ):
+            self.assertIn(marker, html, f"index.html missing How to Use marker {marker!r}")
+
+        for js_marker in (
+            "function openHowtoModal()",
+            'openModal("howto-modal")',
+            '$("btn-open-howto")',
+            '[data-open-howto]',
+            '$("btn-howto-seed-demo")',
+            '$("btn-howto-open-setup")',
+            "restoreModalFocus()",
+        ):
+            self.assertIn(js_marker, js, f"app.js missing How to Use wiring {js_marker!r}")
+
+        # Zero thick left accent stripes on rounded howto cards & strict CSP compliance
+        self.assertIn(".howto-step-card", css)
+        self.assertNotRegex(css, r"\.howto-step-card\s*\{[^}]*border-left\s*:\s*[2-9]px")
+
+        # Public /how-to/ page on localcpa.app
+        howto_page = REPO_ROOT / "site" / "how-to" / "index.html"
+        self.assertTrue(howto_page.is_file(), "Missing site/how-to/index.html")
+        howto_html = howto_page.read_text(encoding="utf-8")
+
+        # Strict CSP & editorial voice hygiene (zero inline style/handlers/script, zero em/en-dashes)
+        self.assertIsNone(re.search(r"<script(?![^>]*\b(?:src=|type=\"application/ld\+json\"))[^>]*>", howto_html, re.IGNORECASE))
+        self.assertIsNone(re.search(r"<style\b", howto_html, re.IGNORECASE))
+        self.assertIsNone(re.search(r"\sstyle\s*=", howto_html, re.IGNORECASE))
+        self.assertIsNone(re.search(r"\son[a-z]+\s*=", howto_html, re.IGNORECASE))
+        for forbidden in ("\u2014", "\u2013", "&mdash;", "&ndash;", "`"):
+            self.assertNotIn(forbidden, howto_html, f"site/how-to/index.html contains forbidden token {forbidden!r}")
+        # No Unicode regional-indicator flag emojis (U+1F1E6..U+1F1FF)
+        self.assertIsNone(re.search(r"[\U0001F1E6-\U0001F1FF]", howto_html))
+
+        for required in (
+            'rel="canonical" href="https://localcpa.app/how-to/"',
+            'href="/styles.css?v=4"',
+            'src="/theme.js?v=3"',
+            'href="/download/"',
+            "Guided View vs. Classic View",
+            "Offline Local AI vs. Cloud MCP (IRC 7216)",
+            "Apex Plumbing Demo",
+            "Built by a CPA",
+        ):
+            self.assertIn(required, howto_html, f"site/how-to/index.html missing {required!r}")
+
+        self.assertIn('href="/how-to/"', _read("site/index.html"))
+        self.assertIn('href="/how-to/"', _read("site/download/index.html"))
+        self.assertIn("https://localcpa.app/how-to/", _read("site/sitemap.xml"))
+        self.assertIn("https://localcpa.app/how-to/", _read("site/llms.txt"))
+
 
 if __name__ == "__main__":
     unittest.main()

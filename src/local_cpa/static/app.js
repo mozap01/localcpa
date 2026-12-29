@@ -294,14 +294,54 @@
     }
   }
 
-  function openModal(id) {
-    const el = $(id);
-    if (el) el.classList.remove("hidden");
+  let _modalReturnFocus = null;
+
+  function restoreModalFocus() {
+    let target = _modalReturnFocus;
+    _modalReturnFocus = null;
+    if (!target || !document.contains(target)) return;
+    const closedDetails = target.closest("details:not([open])");
+    if (closedDetails) {
+      target = closedDetails.querySelector("summary") || closedDetails;
+    }
+    if (target && typeof target.focus === "function" && !target.closest(".hidden") && !target.closest(".modal-backdrop.hidden")) {
+      target.focus();
+    }
   }
 
-  function closeModal(id) {
+  function openModal(id) {
+    const el = $(id);
+    if (!el) return;
+    const active = document.activeElement;
+    if (
+      !_modalReturnFocus &&
+      !anyModalOpen() &&
+      active &&
+      active !== document.body &&
+      !el.contains(active) &&
+      !active.closest(".modal-backdrop") &&
+      !active.closest(".hidden")
+    ) {
+      const closedOrMenuDetails = active.closest("details");
+      _modalReturnFocus = closedOrMenuDetails ? (closedOrMenuDetails.querySelector("summary") || active) : active;
+    }
+    el.classList.remove("hidden");
+    const focusTarget = el.querySelector(".btn-close, [data-close-modal], button");
+    if (focusTarget && typeof focusTarget.focus === "function") {
+      focusTarget.focus();
+    }
+  }
+
+  function closeModal(id, opts) {
     const el = $(id);
     if (el) el.classList.add("hidden");
+    const skipRestoreFocus = opts === true || Boolean(opts && opts.skipRestoreFocus);
+    const preserveReturnFocus = Boolean(opts && opts.preserveReturnFocus);
+    if (skipRestoreFocus) {
+      if (!preserveReturnFocus) _modalReturnFocus = null;
+    } else if (!anyModalOpen()) {
+      restoreModalFocus();
+    }
   }
 
   function anyModalOpen() {
@@ -312,6 +352,7 @@
     const openModals = document.querySelectorAll(".modal-backdrop:not(.hidden)");
     if (!openModals.length) return false;
     openModals[openModals.length - 1].classList.add("hidden");
+    if (!anyModalOpen()) restoreModalFocus();
     return true;
   }
 
@@ -2456,6 +2497,7 @@
       backdrop.addEventListener("click", (e) => {
         if (e.target === backdrop) {
           backdrop.classList.add("hidden");
+          if (!anyModalOpen()) restoreModalFocus();
         }
       });
     });
@@ -4753,8 +4795,7 @@
       if (paneCloud) paneCloud.classList.toggle("hidden", !isCloud);
     }
     async function openSetupModal(mode) {
-      const m = $("modal-setup");
-      if (m) m.classList.remove("hidden");
+      openModal("modal-setup");
       switchSetupModeTab(mode === "cloud" ? "cloud" : "local");
       const aiCard = $("setup-offline-ai-card");
       if (aiCard) {
@@ -4768,6 +4809,30 @@
       if (supDetails && mode === "support" && typeof supDetails.scrollIntoView === "function") {
         supDetails.scrollIntoView({ behavior: "smooth", block: "nearest" });
       }
+    }
+    function openHowtoModal() {
+      openModal("howto-modal");
+    }
+    const btnOpenHowto = $("btn-open-howto");
+    if (btnOpenHowto) {
+      btnOpenHowto.addEventListener("click", () => openHowtoModal());
+    }
+    document.querySelectorAll("[data-open-howto]").forEach((btn) => {
+      btn.addEventListener("click", () => openHowtoModal());
+    });
+    const btnHowtoSeedDemo = $("btn-howto-seed-demo");
+    if (btnHowtoSeedDemo) {
+      btnHowtoSeedDemo.addEventListener("click", () => {
+        closeModal("howto-modal", true);
+        loadSampleClient();
+      });
+    }
+    const btnHowtoOpenSetup = $("btn-howto-open-setup");
+    if (btnHowtoOpenSetup) {
+      btnHowtoOpenSetup.addEventListener("click", () => {
+        closeModal("howto-modal", { skipRestoreFocus: true, preserveReturnFocus: true });
+        openSetupModal("local");
+      });
     }
     const btnOpenSetup = $("btn-open-setup");
     if (btnOpenSetup) {

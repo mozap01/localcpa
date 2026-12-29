@@ -58,6 +58,7 @@ LocalCPA solves three specific problems that general-purpose cloud LLMs and gene
 
 - [Website (localcpa.app)](https://localcpa.app/) - Overview, desktop download, MCP quickstart, and intent guides.
 - [Download Desktop App (Windows & Mac)](https://localcpa.app/download/) - 1-click Microsoft Azure Artifact-signed Windows `.exe` and Apple-notarized macOS `.dmg` (Apple Silicon & Intel) downloads plus first-launch verification steps.
+- [How to Use LocalCPA (60-Second Quick-Start)](https://localcpa.app/how-to/) - 4-step walkthrough covering `$0.00` bank tie-outs, draft-only payee cards, Guided vs. Classic View, Offline Local AI vs. Cloud MCP (`IRC § 7216`), and tax workpaper / CPA binder exports.
 - [Full LLM Reference (llms-full.txt)](https://localcpa.app/llms-full.txt) - Complete 73-tool inventory (47 core + 26 SMB), routing rules, and scope boundaries.
 - [Pricing ($0 Forever, Apache-2.0)](https://localcpa.app/pricing/) - Why LocalCPA has no paid tiers, per-entity fees, or transaction caps, and what is out of scope.
 - [AI Accounting & Bookkeeping Tools Compared (2026-2027)](https://localcpa.app/ai-accounting-tools/) - Side-by-side breakdown of LocalCPA, SlowBooks Pro, QuickBooks Intuit Assist, Xero JAX & MCP, Puzzle, Digits, Kick, Pilot, Beancount MCP, OpenAccountants, and raw LLM + CSV spreadsheets.

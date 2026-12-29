@@ -421,7 +421,7 @@ p.lead {
 
 .grid-2 {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 1.25rem;
   margin: 1.5rem 0;
   max-width: 58rem;
@@ -500,6 +500,12 @@ p.lead {
 .dl-steps {
   margin: 0.4rem 0 0;
   font-size: 0.9rem;
+}
+
+@media (max-width: 720px) {
+  .grid-2 {
+    grid-template-columns: 1fr;
+  }
 }
 
 @media (max-width: 880px) {
