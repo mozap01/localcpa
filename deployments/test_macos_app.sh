@@ -188,7 +188,8 @@ echo "$OUT" | grep -q "smb_audit_prior_books"
 echo "[PASS] 5. MCP JSON-RPC (73 tools) verified"
 
 # 5. Signature & Gatekeeper / notarization verification (when Developer ID signed)
-if codesign -dv --verbose=4 dist/LocalCPA.app 2>&1 | grep -q "Authority=Developer ID Application:"; then
+CODESIGN_INFO="$(codesign -dv --verbose=4 dist/LocalCPA.app 2>&1 || true)"
+if grep -q "Authority=Developer ID Application:" <<< "$CODESIGN_INFO"; then
   codesign --verify --deep --strict --verbose=2 dist/LocalCPA.app
   if xcrun stapler validate dist/LocalCPA.app >/dev/null 2>&1; then
     spctl -a -vv -t exec dist/LocalCPA.app

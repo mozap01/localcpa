@@ -104,8 +104,8 @@ This creates a dedicated sandbox directory with `.mcp.json` (draft-only default)
 
 ## Troubleshooting First Launch
 
-### Why do I see a security warning?
-LocalCPA is free, open-source software that is not yet code-signed by Apple or Microsoft (signing requires an annual certificate). The warning is about an **unverified publisher**, not malware detected in the file. For extra assurance, you can compare the file's SHA-256 fingerprint against `SHA256SUMS.txt` on the same Releases page (see [Verify your download](#verify-your-download-optional) below).
+### Why do I see a security warning on Windows?
+**macOS builds (`v0.6.3+`) are Developer ID signed and Apple-notarized**, so macOS opens LocalCPA directly from Applications without a Gatekeeper block. The free **Windows** installer is not Authenticode code-signed yet, so Windows SmartScreen shows a one-time **unverified publisher** prompt — not a malware detection. For extra assurance on either platform, compare the file's SHA-256 fingerprint against `SHA256SUMS.txt` on the same Releases page (see [Verify your download](#verify-your-download-optional) below).
 
 ### Windows
 1. **Browser says "isn't commonly downloaded" (Edge):** hover the download → **…** → **Keep** → **Show more** → **Keep anyway**. (Chrome: click **Keep**.)
@@ -114,11 +114,10 @@ LocalCPA is free, open-source software that is not yet code-signed by Apple or M
 4. **Antivirus quarantined a file / "LocalCPA-mcp.exe is missing":** restore it from **Windows Security → Protection history**, or reinstall LocalCPA.
 5. **Windows 10 opens LocalCPA in Chrome or Edge instead of its own window:** normal on PCs without Microsoft Edge WebView2 installed — everything works the same.
 
-### Mac
+### Mac (Apple-Notarized)
 1. **Which Mac do I have?** Open the Apple menu → **About This Mac**. If it says **Chip: Apple M1 / M2 / M3 / M4**, download `LocalCPA-*-macos-arm64.dmg`. If it says **Processor: Intel**, download `LocalCPA-*-macos-x86_64.dmg`.
-2. **Install:** open the `.dmg` and drag **LocalCPA** into **Applications**. If the disk window has no Applications shortcut, open a new Finder window (`Cmd+N`) → **Applications** and drag it there. Eject the disk image, then open LocalCPA **from Applications** (not from the disk image or Downloads — otherwise the Claude Desktop connection breaks after a restart).
-3. **"Apple could not verify 'LocalCPA' is free of malware":** click **Done** → open **System Settings → Privacy & Security** → scroll down to *"LocalCPA was blocked…"* → click **Open Anyway** → enter your Mac password → **Open Anyway**. You only do this once. *(macOS 14 and earlier: Control-click LocalCPA in Applications → **Open** → **Open**.)*
-4. **"LocalCPA is damaged and can't be opened":** this is the same unsigned-app check worded confusingly by macOS. Delete the copy, re-download from Releases using Safari or Chrome, and repeat step 3. If it persists and you're comfortable with Terminal: `xattr -dr com.apple.quarantine /Applications/LocalCPA.app`.
+2. **Install:** open the `.dmg` and drag **LocalCPA** into **Applications**. Eject the disk image, then open LocalCPA **from Applications** (not from the disk image or Downloads — otherwise the Claude Desktop connection breaks after a restart). Because LocalCPA is Developer ID signed and Apple-notarized, macOS opens it directly with a standard *"downloaded from the internet"* confirmation.
+3. **Homebrew option (optional):** if you already use Homebrew, run `brew install --cask mozap01/tap/localcpa`.
 
 ### Verify your download (optional)
 - **Windows PowerShell:** `Get-FileHash $HOME\Downloads\LocalCPA-Setup-<version>-win64.exe`

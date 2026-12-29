@@ -82,17 +82,17 @@
       </article>
 
       <article class="card dl-card" data-os-card="mac-arm64">
-        <span class="dl-badge" data-os-badge="mac-arm64">Mac · Apple Chip (M1, M2, M3, M4)</span>
+        <span class="dl-badge" data-os-badge="mac-arm64">Mac · Apple Chip (M1-M4) · Apple-Notarized</span>
         <h3>macOS (Apple Silicon)</h3>
-        <p>Native macOS app for M1 through M4 MacBook Air, MacBook Pro, iMac, and Mac Mini (2020 and newer).</p>
+        <p>Signed and Apple-notarized native macOS app for M1 through M4 MacBook Air, MacBook Pro, iMac, and Mac Mini.</p>
         <a class="btn btn-secondary dl-btn" data-os-btn="mac-arm64" href="https://github.com/mozap01/localcpa/releases/download/v0.6.3/LocalCPA-0.6.3-macos-arm64.dmg">Download for Mac (Apple Chip .dmg)</a>
         <p class="dl-meta"><code>LocalCPA-0.6.3-macos-arm64.dmg</code></p>
       </article>
 
       <article class="card dl-card" data-os-card="mac-intel">
-        <span class="dl-badge" data-os-badge="mac-intel">Mac · Intel Processor</span>
+        <span class="dl-badge" data-os-badge="mac-intel">Mac · Intel Processor · Apple-Notarized</span>
         <h3>macOS (Intel)</h3>
-        <p>Standalone macOS app for Intel Macs (check <strong>Apple menu -&gt; About This Mac</strong> if you are unsure which chip you have).</p>
+        <p>Signed and Apple-notarized macOS app for Intel Macs (check <strong>Apple menu -&gt; About This Mac</strong> if unsure).</p>
         <a class="btn btn-secondary dl-btn" data-os-btn="mac-intel" href="https://github.com/mozap01/localcpa/releases/download/v0.6.3/LocalCPA-0.6.3-macos-x86_64.dmg">Download for Mac (Intel .dmg)</a>
         <p class="dl-meta"><code>LocalCPA-0.6.3-macos-x86_64.dmg</code></p>
       </article>
@@ -105,9 +105,9 @@
       <a href="/ai-agent-bookkeeping/">Terminal / MCP Setup (<code>uvx localcpa</code>)</a>
     </p>
 
-    <h2>First Launch: Expected Security Prompt (10 Seconds)</h2>
+    <h2>First Launch: Mac Install &amp; Windows SmartScreen</h2>
     <p>
-      LocalCPA is free Apache-2.0 open-source software built transparently on GitHub Actions without a paid corporate code-signing certificate yet. Both Windows and macOS show a one-time prompt the very first time you open an unsigned app:
+      <strong>macOS builds are Developer ID signed and Apple-notarized</strong> (drag to Applications and open normally, with no Gatekeeper block). The free Windows installer is not Authenticode code-signed yet, so Windows SmartScreen shows a one-time prompt on first launch:
     </p>
 
     <div class="grid-2">
@@ -121,11 +121,11 @@
       </section>
 
       <section class="card" id="mac-first-launch">
-        <h3>macOS (Gatekeeper)</h3>
+        <h3>macOS (Apple-Notarized)</h3>
         <ol class="dl-steps">
           <li>Open the <code>.dmg</code> file and drag <strong>LocalCPA</strong> into your <strong>Applications</strong> folder (do not run it from inside the disk image).</li>
-          <li>Open <strong>LocalCPA</strong> from <strong>Applications</strong>.</li>
-          <li>When macOS blocks the unnotarized app, open <strong>System Settings -&gt; Privacy &amp; Security</strong>, scroll down, and click <strong>Open Anyway</strong>.</li>
+          <li>Eject the disk image and open <strong>LocalCPA</strong> from <strong>Applications</strong>.</li>
+          <li>Prefer Homebrew? Install with <code>brew install --cask mozap01/tap/localcpa</code>.</li>
         </ol>
       </section>
     </div>
