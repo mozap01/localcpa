@@ -1,0 +1,94 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>LocalCPA Privacy &amp; IRC § 7216 Data Handling</title>
+  <meta name="description" content="How LocalCPA handles data: 100% local 127.0.0.1 desktop app with zero telemetry or cloud uploads, plus static documentation hosting details for localcpa.app.">
+  <link rel="canonical" href="https://localcpa.app/privacy/">
+  <link rel="alternate" type="text/plain" title="llms.txt" href="https://localcpa.app/llms.txt">
+  <link rel="icon" type="image/svg+xml" href="/favicon.svg">
+  <meta property="og:type" content="website">
+  <meta property="og:url" content="https://localcpa.app/privacy/">
+  <meta property="og:title" content="LocalCPA Privacy &amp; IRC § 7216 Data Handling">
+  <meta property="og:description" content="100% local 127.0.0.1 accounting software with zero cloud telemetry, plus exact disclosures for optional model downloads and the localcpa.app static website.">
+  <meta property="og:image" content="https://localcpa.app/assets/og-localcpa.png">
+  <meta name="twitter:card" content="summary_large_image">
+  <meta name="twitter:title" content="LocalCPA Privacy &amp; IRC § 7216 Data Handling">
+  <meta name="twitter:description" content="100% local 127.0.0.1 accounting software with zero cloud telemetry, plus exact disclosures for optional model downloads and the localcpa.app static website.">
+  <meta name="twitter:image" content="https://localcpa.app/assets/og-localcpa.png">
+  <link rel="stylesheet" href="/styles.css?v=4">
+  <script src="/theme.js?v=3"></script>
+</head>
+<body>
+  <header class="topbar">
+    <div class="topbar-inner">
+      <a class="brand" href="/"><img src="/favicon.svg" width="22" height="22" alt="" aria-hidden="true"><span>Local<span class="brand-accent">CPA</span></span></a>
+      <div class="nav-right">
+        <nav class="nav-links" aria-label="Primary">
+          <a class="nav-hide-sm" href="/">Home</a>
+          <a class="nav-hide-sm" href="/about/">About</a>
+          <a href="https://github.com/mozap01/localcpa">GitHub</a>
+          <a href="/ai-agent-bookkeeping/">MCP Guide</a>
+        </nav>
+        <button type="button" class="theme-toggle" data-theme-toggle aria-label="Toggle color theme" title="Toggle color theme">
+          <svg class="icon-moon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M21 12.79A9 9 0 1 1 11.21 3a7 7 0 0 0 9.79 9.79z"/>
+          </svg>
+          <svg class="icon-sun" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <circle cx="12" cy="12" r="4.25"/>
+            <path d="M12 2.25v2.25M12 19.5v2.25M4.22 4.22l1.59 1.59M18.19 18.19l1.59 1.59M2.25 12h2.25M19.5 12h2.25M4.22 19.78l1.59-1.59M18.19 5.81l1.59-1.59"/>
+          </svg>
+        </button>
+        <a class="nav-cta" href="/download/">Download</a>
+      </div>
+    </div>
+  </header>
+
+  <main>
+    <span class="eyebrow">Privacy Policy · IRC 7216 Architecture</span>
+    <h1>LocalCPA Privacy &amp; Data Handling</h1>
+    <p class="lead">
+      LocalCPA separates two completely different things: the local software you install on your computer (which never phones home) and this public static documentation site (<code>localcpa.app</code>).
+    </p>
+
+    <h2>1. LocalCPA Desktop App, CLI &amp; MCP Server</h2>
+    <ul>
+      <li><strong>Zero cloud egress by default:</strong> LocalCPA binds strictly to <code>127.0.0.1</code> (loopback) with proxy bypass and redirect blocking. It includes zero crash reporters, zero analytics beacons, zero license check-ins, and zero third-party CDNs.</li>
+      <li><strong>Local file storage only:</strong> Client workspaces, bank imports, receipts, and SQLite ledgers stay on your local disk under <code>~/.local-cpa</code> (or your chosen <code>--data-dir</code>) with owner-only file permissions (<code>0600</code> on Unix).</li>
+      <li><strong>Optional 1-click offline AI &amp; voice downloads:</strong> If you explicitly click to install the built-in offline AI or voice bundle, LocalCPA makes one-time HTTPS downloads from GitHub Releases and Hugging Face (strict allowlist + pinned SHA-256 verification). No client accounting data is sent during downloads, and all inference afterward runs locally on <code>127.0.0.1</code> (or your opt-in private RFC-1918 office LAN server).</li>
+      <li><strong>Optional cloud AI clients (IRC 7216 responsibility):</strong> If you explicitly connect a cloud MCP client such as Claude Desktop, Claude Code, Cursor, or Grok to LocalCPA, any data you query or return inside that chat is transmitted to your chosen AI provider under your agreement with them. For live client tax return information, paid tax preparers are responsible for complying with <code>IRC 7216</code> and <code>Rev. Proc. 2013-14</code> consent rules (or keeping client work strictly on LocalCPA's deterministic mode or local offline AI).</li>
+    </ul>
+
+    <h2>2. The <code>localcpa.app</code> Static Website</h2>
+    <ul>
+      <li><strong>No accounts, cookies, or uploads:</strong> <code>localcpa.app</code> is a static HTML documentation site hosted on Cloudflare Pages under a strict Content Security Policy (<code>script-src 'self'</code>). It has no user accounts, no third-party advertising pixels, and no document upload forms.</li>
+      <li><strong>Local theme preference:</strong> Clicking the light/dark theme toggle stores a single <code>localStorage</code> preference in your browser.</li>
+      <li><strong>Standard edge logs:</strong> Like any Cloudflare-hosted website, Cloudflare processes standard HTTP request metadata (IP address, user agent, requested path) at the edge for DDoS protection, delivery, and aggregate traffic counts.</li>
+    </ul>
+
+    <h2>3. Verify It Yourself</h2>
+    <p>
+      LocalCPA is pure Python standard library open-source software under Apache-2.0. You can audit the full source code, network guards, and offline desktop builds directly on <a href="https://github.com/mozap01/localcpa">GitHub</a>, or run the built-in <code>localcpa doctor --verify-setup</code> check on your machine.
+    </p>
+
+    <div class="cta-row">
+      <a class="btn btn-primary" href="/download/">Download LocalCPA</a>
+      <a class="btn btn-secondary" href="/terms/">Terms of Use</a>
+      <a class="btn btn-secondary" href="/about/">About LocalCPA</a>
+    </div>
+  </main>
+
+  <footer>
+    <div class="footer-inner">
+      <p>
+        <a href="/">LocalCPA Home</a> ·
+        <a href="/about/">About</a> ·
+        <a href="/privacy/">Privacy</a> ·
+        <a href="/terms/">Terms</a> ·
+        <a href="https://github.com/mozap01/localcpa">GitHub</a>
+      </p>
+    </div>
+  </footer>
+</body>
+</html>

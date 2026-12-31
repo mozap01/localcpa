@@ -1,5 +1,5 @@
-/download/windows https://github.com/mozap01/localcpa/releases/download/v0.6.5/LocalCPA-Setup-0.6.5-win64.exe 302
-/download/mac-apple-silicon https://github.com/mozap01/localcpa/releases/download/v0.6.5/LocalCPA-0.6.5-macos-arm64.dmg 302
-/download/mac-intel https://github.com/mozap01/localcpa/releases/download/v0.6.5/LocalCPA-0.6.5-macos-x86_64.dmg 302
-/download/windows-portable https://github.com/mozap01/localcpa/releases/download/v0.6.5/LocalCPA-0.6.5-win64-portable.zip 302
-/download/sha256 https://github.com/mozap01/localcpa/releases/download/v0.6.5/SHA256SUMS.txt 302
+/download/windows https://github.com/mozap01/localcpa/releases/download/v0.6.6/LocalCPA-Setup-0.6.6-win64.exe 302
+/download/mac-apple-silicon https://github.com/mozap01/localcpa/releases/download/v0.6.6/LocalCPA-0.6.6-macos-arm64.dmg 302
+/download/mac-intel https://github.com/mozap01/localcpa/releases/download/v0.6.6/LocalCPA-0.6.6-macos-x86_64.dmg 302
+/download/windows-portable https://github.com/mozap01/localcpa/releases/download/v0.6.6/LocalCPA-0.6.6-win64-portable.zip 302
+/download/sha256 https://github.com/mozap01/localcpa/releases/download/v0.6.6/SHA256SUMS.txt 302
