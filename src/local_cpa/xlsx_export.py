@@ -772,7 +772,9 @@ def export_workpapers_xlsx(
         if yr in SUPPORTED_TAX_YEARS
         else (min(SUPPORTED_TAX_YEARS) if yr < min(SUPPORTED_TAX_YEARS) else max(SUPPORTED_TAX_YEARS))
     )
-    ws_1099 = compute_1099_nec_worksheet(paths.slug, tax_year=effective_1099_year, data_dir=data_dir)
+    ws_1099 = compute_1099_nec_worksheet(
+        paths.slug, tax_year=yr, threshold_tax_year=effective_1099_year, data_dir=data_dir
+    )
     all_recons = list_reconciliations(paths.slug, data_dir=data_dir)
     recons = [
         r

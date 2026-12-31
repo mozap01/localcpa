@@ -17,6 +17,8 @@ LocalCPA Tamper-Evident Append-Only SQLite Double-Entry Ledger (Schema v2).
 """
 from __future__ import annotations
 
+from contextlib import contextmanager
+import contextvars
 import csv
 import datetime
 import hashlib
@@ -29,11 +31,64 @@ import sqlite3
 import urllib.parse
 from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
 from pathlib import Path
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, Iterator, List, Optional
 
 from . import get_default_ledger_path
 
 SCHEMA_VERSION = "2"
+
+# Scoped ledger-layer write permission guard (default True for CLI/Web UI/direct Python callers;
+# MCP dispatchers bind `ledger_write_guard(allow_ledger_writes)` around every tool call so
+# draft-only/read-only sessions can never post journal entries or bypass write permissions).
+_LEDGER_WRITES_ALLOWED: contextvars.ContextVar[bool] = contextvars.ContextVar(
+    "local_cpa_ledger_writes_allowed", default=True
+)
+_GL_WRITE_PROTECTED_TABLES = frozenset({"journal_entries", "journal_lines", "period_locks"})
+_SQLITE_WRITE_ACTIONS = frozenset(
+    {sqlite3.SQLITE_INSERT, sqlite3.SQLITE_UPDATE, sqlite3.SQLITE_DELETE}
+)
+
+
+def ledger_writes_allowed() -> bool:
+    """Return True when the current execution context permits immutable GL writes."""
+    return bool(_LEDGER_WRITES_ALLOWED.get())
+
+
+def assert_ledger_writes_allowed(action: str = "post to the general ledger") -> None:
+    """Raise PermissionError when immutable GL writes are disabled in the current context."""
+    if not _LEDGER_WRITES_ALLOWED.get():
+        raise PermissionError(
+            f"Ledger write blocked: cannot {action} while allow_ledger_writes=False "
+            "(safe draft-only mode). Opt in explicitly via --allow-direct-post or "
+            "LOCAL_CPA_MCP_ALLOW_WRITES=1."
+        )
+
+
+@contextmanager
+def ledger_write_guard(allowed: bool) -> Iterator[None]:
+    """Scope whether immutable GL writes are permitted on the current call stack."""
+    token = _LEDGER_WRITES_ALLOWED.set(bool(allowed))
+    try:
+        yield
+    finally:
+        _LEDGER_WRITES_ALLOWED.reset(token)
+
+
+def _gl_read_only_authorizer(
+    action_code: int,
+    arg1: Optional[str],
+    arg2: Optional[str],
+    db_name: Optional[str],
+    trigger_name: Optional[str],
+) -> int:
+    """SQLite C-engine backstop denying raw DML against immutable GL tables when writes are disabled."""
+    if (
+        not _LEDGER_WRITES_ALLOWED.get()
+        and action_code in _SQLITE_WRITE_ACTIONS
+        and arg1 in _GL_WRITE_PROTECTED_TABLES
+    ):
+        return sqlite3.SQLITE_DENY
+    return sqlite3.SQLITE_OK
 
 ACCOUNT_TYPES = {
     "ASSET": "DR",
@@ -698,6 +753,8 @@ def open_ledger(db_path: Optional[Path] = None, timeout_s: float = 15.0) -> sqli
 
     con.executescript(SCHEMA_SQL)
     _chmod_sqlite_files(path)
+    if not _LEDGER_WRITES_ALLOWED.get():
+        con.set_authorizer(_gl_read_only_authorizer)
     return con
 
 
@@ -764,6 +821,7 @@ def _insert_entry_tx(
     hmac_key: Optional[str] = None,
 ) -> Dict[str, Any]:
     """Insert one entry inside an already-acquired BEGIN IMMEDIATE transaction, binding master-data metadata."""
+    assert_ledger_writes_allowed("post a journal entry")
     _bind_or_verify_meta_for_write(con, hmac_key=hmac_key)
 
     frow = con.execute("SELECT fund_type, basis FROM funds WHERE code = ?", (fund_code,)).fetchone()

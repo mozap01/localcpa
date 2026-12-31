@@ -203,7 +203,9 @@ def _evaluate_workspace_close_readiness(
     else:
         yr = strict_int(tax_year, "tax_year")
     effective_1099_year = yr if yr in SUPPORTED_TAX_YEARS else (2025 if yr < min(SUPPORTED_TAX_YEARS) else max(SUPPORTED_TAX_YEARS))
-    ws_1099 = compute_1099_nec_worksheet(paths.slug, tax_year=effective_1099_year, data_dir=data_dir)
+    ws_1099 = compute_1099_nec_worksheet(
+        paths.slug, tax_year=yr, threshold_tax_year=effective_1099_year, data_dir=data_dir
+    )
     start_date, end_date = get_workspace_fiscal_period(ws, tax_year=yr)
 
     chain = verify_chain(paths.books_db)

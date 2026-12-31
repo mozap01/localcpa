@@ -20,6 +20,8 @@ from .ledger import (
     _reverse_entry_tx,
     _safe_rollback,
     _utc_now_iso,
+    assert_ledger_writes_allowed,
+    ledger_writes_allowed,
     reverse_entry,
     validate_iso_date,
 )
@@ -2049,6 +2051,7 @@ def _ensure_suspense_account_tx(
     `account_tax_map` row when missing). Rejects registered bank/card accounts so
     suspense postings never corrupt another bank/card reconciliation.
     """
+    assert_ledger_writes_allowed("create or post to a suspense GL account")
     code = str(suspense_account_code or "").strip()
     if not code:
         raise ValueError("suspense_account_code is required when post_to_suspense=True.")
@@ -2101,6 +2104,7 @@ def flag_ask_client(
     post_to_suspense: bool = False,
     suspense_account_code: str = "1990",
     actor: str = "cpa",
+    reviewed_by: Optional[str] = None,
     data_dir: Optional[Path] = None,
 ) -> Dict[str, Any]:
     """
@@ -2113,15 +2117,18 @@ def flag_ask_client(
       the balanced bank/card <-> suspense journal entry (`link_type='bank_suspense'`) so
       bank/card statements reconcile to `$0.00` variance, while recording `client_question`
       so `export_ask_client_sheet` / client chasers include the open question until resolved
-      or reclassed.
+      or reclassed. Requires ledger write permission (`ledger_writes_allowed() == True`).
     """
     if not isinstance(post_to_suspense, bool):
         raise ValueError("post_to_suspense must be a boolean.")
+    if post_to_suspense:
+        assert_ledger_writes_allowed("post a transaction to suspense")
     ids = _normalize_id_list(bank_txn_ids)
     q_clean = str(question).strip()
     if not q_clean:
         raise ValueError("question is required when flagging transactions for client follow-up.")
     actor_clean = _clean_actor(actor)
+    rev_clean = str(reviewed_by or "").strip()
 
     con = open_workspace_ledger(slug, data_dir=data_dir)
     in_tx = False
@@ -2159,6 +2166,18 @@ def flag_ask_client(
                 "status": "ask_client",
                 "question": q_clean,
             }
+
+        policy = get_workspace_policy(con)
+        if policy.get("require_two_step_signoff", False):
+            if not rev_clean:
+                raise ValueError(
+                    "Two-step sign-off required by workspace policy: pass a distinct `reviewed_by` "
+                    "actor to post a transaction to suspense."
+                )
+            if rev_clean.lower() == actor_clean.lower():
+                raise ValueError(
+                    f"Segregation of duties violation: reviewer ({rev_clean!r}) must be distinct from preparer ({actor_clean!r})."
+                )
 
         susp_code = _ensure_suspense_account_tx(con, suspense_account_code)
         fund_code = _get_default_fund_code(con)
@@ -2317,14 +2336,16 @@ def resolve_client_answer(
     target_account_code: Optional[str] = None,
     vendor_id: Optional[int] = None,
     actor: str = "cpa",
+    reviewed_by: Optional[str] = None,
     data_dir: Optional[Path] = None,
 ) -> Dict[str, Any]:
     """
     Record a client's answer on a transaction. If `target_account_code` is provided,
     promotes directly to `status='ready'`; otherwise returns to `status='needs_review'`.
     For transactions previously posted via `flag_ask_client(..., post_to_suspense=True)`,
-    records the client answer in `client_qa` and optionally posts a balanced `RECLASS`
-    entry out of suspense to `target_account_code` without disturbing bank reconciliation.
+    atomically records the client answer in `client_qa` and (when `target_account_code`
+    differs from suspense) posts a balanced `RECLASS` entry out of suspense inside the
+    same SQLite transaction (requiring `ledger_writes_allowed() == True`).
     """
     bid = _validate_int_not_bool(bank_txn_id, "bank_txn_id")
     ans_clean = str(answer).strip()
@@ -2334,7 +2355,6 @@ def resolve_client_answer(
 
     con = open_workspace_ledger(slug, data_dir=data_dir)
     in_tx = False
-    reclass_payload: Optional[Dict[str, Any]] = None
     try:
         con.execute("BEGIN IMMEDIATE")
         in_tx = True
@@ -2373,6 +2393,25 @@ def resolve_client_answer(
         if is_suspense_posted:
             orig_eid = int(row["posted_entry_id"])
             susp_acct = str(row["target_account_code"] or "1990")
+            needs_reclass = acct_code is not None and acct_code != susp_acct
+            if needs_reclass:
+                assert_ledger_writes_allowed("reclassify a suspense-posted journal entry")
+
+            reclass_res: Optional[Dict[str, Any]] = None
+            if needs_reclass:
+                reclass_res = _reclass_posted_entry_tx(
+                    con,
+                    orig_eid,
+                    from_account_code=susp_acct,
+                    to_account_code=acct_code,
+                    amount_cents=abs(int(row["signed_cents"])),
+                    reclass_date=str(row["txn_date"]),
+                    reason=f"Resolved suspense from client answer: {ans_clean}",
+                    vendor_id=final_vid,
+                    actor=actor_clean,
+                    reviewed_by=reviewed_by,
+                )
+
             if has_client_qa_table(con):
                 pkey = (row["norm_payee"] or row["raw_description"] or f"TXN-{bid}").strip()
                 tdate = str(row["txn_date"] or "")
@@ -2409,18 +2448,16 @@ def resolve_client_answer(
                 },
                 now,
             )
-            if acct_code is not None and acct_code != susp_acct:
-                reclass_payload = {
-                    "entry_id": orig_eid,
-                    "from_account_code": susp_acct,
-                    "to_account_code": acct_code,
-                    "amount_cents": abs(int(row["signed_cents"])),
-                    "reclass_date": str(row["txn_date"]),
-                    "reason": f"Resolved suspense from client answer: {ans_clean}",
-                    "vendor_id": final_vid,
-                }
             con.execute("COMMIT")
             in_tx = False
+            return {
+                "bank_txn_id": bid,
+                "status": "posted",
+                "client_answer": ans_clean,
+                "target_account_code": acct_code or susp_acct,
+                "vendor_id": final_vid,
+                "reclass": reclass_res,
+            }
         else:
             before = _review_snapshot(row)
             if acct_code is not None:
@@ -2486,30 +2523,6 @@ def resolve_client_answer(
     finally:
         con.close()
 
-    reclass_res: Optional[Dict[str, Any]] = None
-    if reclass_payload is not None:
-        reclass_res = reclass_posted_entry(
-            slug,
-            reclass_payload["entry_id"],
-            from_account_code=reclass_payload["from_account_code"],
-            to_account_code=reclass_payload["to_account_code"],
-            amount_cents=reclass_payload["amount_cents"],
-            reclass_date=reclass_payload["reclass_date"],
-            reason=reclass_payload["reason"],
-            vendor_id=reclass_payload["vendor_id"],
-            actor=actor_clean,
-            data_dir=data_dir,
-        )
-
-    return {
-        "bank_txn_id": bid,
-        "status": "posted",
-        "client_answer": ans_clean,
-        "target_account_code": acct_code or str(row["target_account_code"] or "1990"),
-        "vendor_id": final_vid,
-        "reclass": reclass_res,
-    }
-
 
 def import_ask_client_answers(
     slug: str,
@@ -2517,6 +2530,7 @@ def import_ask_client_answers(
     csv_text: Optional[str] = None,
     answers: Optional[Sequence[Dict[str, Any]]] = None,
     actor: str = "cpa",
+    reviewed_by: Optional[str] = None,
     data_dir: Optional[Path] = None,
 ) -> Dict[str, Any]:
     """
@@ -2618,6 +2632,47 @@ def import_ask_client_answers(
                 }
             )
 
+    # Pre-check BEFORE mutating any row: if ledger writes are disabled and ANY row in this
+    # batch targets a suspense-posted transaction with a different target_account_code, fail
+    # atomically with PermissionError so zero earlier rows are partially committed.
+    if not ledger_writes_allowed():
+        reclass_candidates = [
+            it for it in parsed_items if it["answer"] and it["target_account_code"]
+        ]
+        if reclass_candidates:
+            ro_con = open_workspace_ledger_ro(slug, data_dir=data_dir)
+            try:
+                if has_smb_schema(ro_con):
+                    for it in reclass_candidates:
+                        tr_row = ro_con.execute(
+                            """
+                            SELECT status, posted_entry_id, target_account_code
+                            FROM txn_review
+                            WHERE bank_txn_id = ?
+                            """,
+                            (it["bank_txn_id"],),
+                        ).fetchone()
+                        if (
+                            tr_row is not None
+                            and tr_row["status"] == "posted"
+                            and tr_row["posted_entry_id"] is not None
+                        ):
+                            susp_link = ro_con.execute(
+                                """
+                                SELECT 1 FROM entry_links
+                                WHERE entry_id = ? AND bank_txn_id = ? AND link_type = 'bank_suspense'
+                                LIMIT 1
+                                """,
+                                (int(tr_row["posted_entry_id"]), it["bank_txn_id"]),
+                            ).fetchone()
+                            susp_acct = str(tr_row["target_account_code"] or "1990")
+                            if susp_link is not None and str(it["target_account_code"]).strip() != susp_acct:
+                                assert_ledger_writes_allowed(
+                                    f"reclassify suspense-posted bank_txn #{it['bank_txn_id']} during client answer import"
+                                )
+            finally:
+                ro_con.close()
+
     resolved: List[Dict[str, Any]] = []
     skipped_blank = 0
     for item in parsed_items:
@@ -2631,6 +2686,7 @@ def import_ask_client_answers(
             target_account_code=item["target_account_code"],
             vendor_id=item["vendor_id"],
             actor=actor,
+            reviewed_by=reviewed_by,
             data_dir=data_dir,
         )
         resolved.append(res)
@@ -3433,248 +3489,296 @@ def reclass_posted_entry(
         in_tx = True
         ensure_smb_schema(con)
 
-        rev_clean = str(reviewed_by or "").strip()
-        policy = get_workspace_policy(con)
-        if policy.get("require_two_step_signoff", False):
-            if not rev_clean:
-                raise ValueError(
-                    "Two-step sign-off required by workspace policy: pass a distinct `reviewed_by` "
-                    "actor to post a post-close reclass entry."
-                )
-            if rev_clean.lower() == actor_clean.lower():
-                raise ValueError(
-                    f"Segregation of duties violation: reviewer ({rev_clean!r}) must be distinct from preparer ({actor_clean!r})."
-                )
-
-        orig_je = con.execute(
-            "SELECT id, fund_code, entry_date, description, reference, reverses_entry_id FROM journal_entries WHERE id = ?",
-            (orig_id,),
-        ).fetchone()
-        if orig_je is None:
-            raise ValueError(f"Journal entry #{orig_id} not found.")
-        if orig_je["reverses_entry_id"] is not None:
-            raise ValueError(
-                f"Cannot reclass journal entry #{orig_id}: it is itself a reversal of entry #{orig_je['reverses_entry_id']}."
-            )
-
-        rev_row = con.execute(
-            "SELECT id FROM journal_entries WHERE reverses_entry_id = ?",
-            (orig_id,),
-        ).fetchone()
-        if rev_row is not None:
-            raise ValueError(
-                f"Cannot reclass journal entry #{orig_id}: it has already been reversed by entry #{rev_row['id']}."
-            )
-
-        from_acct = _ensure_account_exists(con, from_account_code)
-        to_acct = _ensure_account_exists(con, to_account_code)
-        if from_acct == to_acct:
-            raise ValueError("from_account_code and to_account_code must be different.")
-
-        for check_acct in (from_acct, to_acct):
-            recon_row = con.execute(
-                """
-                SELECT MAX(rs.period_end) AS max_period_end
-                FROM recon_statements rs
-                JOIN bank_accounts ba ON ba.id = rs.bank_account_id
-                WHERE ba.account_code = ?
-                  AND rs.status = 'reconciled'
-                """,
-                (check_acct,),
-            ).fetchone()
-            max_pe = recon_row["max_period_end"] if recon_row is not None else None
-            if max_pe is not None and (
-                str(orig_je["entry_date"]) <= str(max_pe) or rdate <= str(max_pe)
-            ):
-                raise ValueError(
-                    f"Cannot reclass account '{check_acct}': bank account is reconciled through {max_pe} "
-                    f"(entry_date={orig_je['entry_date']}, reclass_date={rdate})."
-                )
-        vid = _ensure_vendor_exists(con, vendor_id)
-
-        orig_lines = con.execute(
-            """
-            SELECT COALESCE(SUM(debit_cents), 0) AS dr, COALESCE(SUM(credit_cents), 0) AS cr
-            FROM journal_lines
-            WHERE entry_id = ? AND account_code = ?
-            """,
-            (orig_id, from_acct),
-        ).fetchone()
-        orig_dr = int(orig_lines["dr"])
-        orig_cr = int(orig_lines["cr"])
-        if orig_dr == 0 and orig_cr == 0:
-            raise ValueError(
-                f"Journal entry #{orig_id} has no lines on account '{from_acct}'."
-            )
-
-        prior_reclass = con.execute(
-            """
-            SELECT COALESCE(SUM(jl.credit_cents), 0) AS moved_dr,
-                   COALESCE(SUM(jl.debit_cents), 0) AS moved_cr
-            FROM journal_lines jl
-            JOIN journal_entries je ON je.id = jl.entry_id
-            WHERE je.reference = ?
-              AND jl.account_code = ?
-              AND NOT EXISTS (
-                  SELECT 1 FROM journal_entries rv WHERE rv.reverses_entry_id = je.id
-              )
-            """,
-            (f"RECLASS:{orig_id}", from_acct),
-        ).fetchone()
-        moved_dr = int(prior_reclass["moved_dr"])
-        moved_cr = int(prior_reclass["moved_cr"])
-        rem_dr = max(0, orig_dr - moved_dr)
-        rem_cr = max(0, orig_cr - moved_cr)
-
-        if explicit_side is not None:
-            resolved_side = explicit_side
-            if resolved_side == "DR" and amt > rem_dr:
-                raise ValueError(
-                    f"Cannot reclass {amt} debit cents from '{from_acct}' on entry #{orig_id} "
-                    f"(original={orig_dr}, already reclassed={moved_dr}, remaining={rem_dr})."
-                )
-            if resolved_side == "CR" and amt > rem_cr:
-                raise ValueError(
-                    f"Cannot reclass {amt} credit cents from '{from_acct}' on entry #{orig_id} "
-                    f"(original={orig_cr}, already reclassed={moved_cr}, remaining={rem_cr})."
-                )
-        else:
-            if orig_dr > 0 and orig_cr == 0:
-                resolved_side = "DR"
-                if amt > rem_dr:
-                    raise ValueError(
-                        f"Cannot reclass {amt} cents from '{from_acct}' on entry #{orig_id} "
-                        f"(original={orig_dr}, already reclassed={moved_dr}, remaining={rem_dr})."
-                    )
-            elif orig_cr > 0 and orig_dr == 0:
-                resolved_side = "CR"
-                if amt > rem_cr:
-                    raise ValueError(
-                        f"Cannot reclass {amt} cents from '{from_acct}' on entry #{orig_id} "
-                        f"(original={orig_cr}, already reclassed={moved_cr}, remaining={rem_cr})."
-                    )
-            else:
-                raise ValueError(
-                    f"Entry #{orig_id} has both debit and credit lines on '{from_acct}'; "
-                    "pass side_to_move='DR' or 'CR'."
-                )
-
-        if resolved_side == "DR":
-            norm_lines = [
-                {
-                    "account_code": to_acct,
-                    "debit_cents": amt,
-                    "credit_cents": 0,
-                    "memo": f"Reclass from {from_acct} (entry #{orig_id}): {reason_clean}",
-                },
-                {
-                    "account_code": from_acct,
-                    "debit_cents": 0,
-                    "credit_cents": amt,
-                    "memo": f"Reclass to {to_acct} (entry #{orig_id}): {reason_clean}",
-                },
-            ]
-        else:
-            norm_lines = [
-                {
-                    "account_code": from_acct,
-                    "debit_cents": amt,
-                    "credit_cents": 0,
-                    "memo": f"Reclass to {to_acct} (entry #{orig_id}): {reason_clean}",
-                },
-                {
-                    "account_code": to_acct,
-                    "debit_cents": 0,
-                    "credit_cents": amt,
-                    "memo": f"Reclass from {from_acct} (entry #{orig_id}): {reason_clean}",
-                },
-            ]
-
-        ref = f"RECLASS:{orig_id}"
-        desc = f"RECLASS #{orig_id} ({from_acct} -> {to_acct}): {reason_clean}"
-        je_res = _insert_entry_tx(
+        res = _reclass_posted_entry_tx(
             con,
-            entry_date=rdate,
-            fund_code=orig_je["fund_code"],
-            description=desc,
-            norm_lines=norm_lines,
-            dr_sum=amt,
-            reference=ref,
+            orig_id,
+            from_account_code=from_account_code,
+            to_account_code=to_account_code,
+            amount_cents=amt,
+            reclass_date=rdate,
+            reason=reason_clean,
+            vendor_id=vendor_id,
+            side_to_move=explicit_side,
+            actor=actor_clean,
+            reviewed_by=reviewed_by,
         )
-        new_entry_id = int(je_res["entry_id"])
-        now = _utc_now_iso()
-
-        orig_links = con.execute(
-            """
-            SELECT bank_txn_id, source_document_id, vendor_id
-            FROM entry_links
-            WHERE entry_id = ?
-            ORDER BY id ASC
-            """,
-            (orig_id,),
-        ).fetchall()
-
-        if orig_links:
-            seen_bank_txns: set[int] = set()
-            for lk in orig_links:
-                link_vid = vid if vid is not None else lk["vendor_id"]
-                con.execute(
-                    """
-                    INSERT INTO entry_links(
-                        entry_id, bank_txn_id, source_document_id, vendor_id, link_type, created_at
-                    ) VALUES (?, ?, ?, ?, 'reclass', ?)
-                    """,
-                    (new_entry_id, lk["bank_txn_id"], lk["source_document_id"], link_vid, now),
-                )
-                if lk["bank_txn_id"] is not None and int(lk["bank_txn_id"]) not in seen_bank_txns:
-                    bt_id = int(lk["bank_txn_id"])
-                    seen_bank_txns.add(bt_id)
-                    _log_review_event(
-                        con,
-                        bt_id,
-                        actor_clean,
-                        "reclass",
-                        {"entry_id": orig_id, "account_code": from_acct},
-                        {
-                            "reclass_entry_id": new_entry_id,
-                            "from_account_code": from_acct,
-                            "to_account_code": to_acct,
-                            "amount_cents": amt,
-                            "side_moved": resolved_side,
-                            "reason": reason_clean,
-                            "reviewed_by": rev_clean,
-                        },
-                        now,
-                    )
-        else:
-            con.execute(
-                """
-                INSERT INTO entry_links(
-                    entry_id, bank_txn_id, source_document_id, vendor_id, link_type, created_at
-                ) VALUES (?, NULL, NULL, ?, 'reclass', ?)
-                """,
-                (new_entry_id, vid, now),
-            )
 
         con.execute("COMMIT")
         in_tx = False
-        return {
-            "reclass_entry_id": new_entry_id,
-            "original_entry_id": orig_id,
-            "from_account_code": from_acct,
-            "to_account_code": to_acct,
-            "side_moved": resolved_side,
-            "amount_cents": amt,
-            "reclass_date": rdate,
-            "reference": ref,
-            "reason": reason_clean,
-            "entry": je_res,
-        }
+        return res
     except Exception:
         _safe_rollback(con, in_tx)
         raise
     finally:
         con.close()
+
+
+def _reclass_posted_entry_tx(
+    con: sqlite3.Connection,
+    orig_id: int,
+    *,
+    from_account_code: str,
+    to_account_code: str,
+    amount_cents: int,
+    reclass_date: str,
+    reason: str,
+    vendor_id: Optional[int] = None,
+    side_to_move: Optional[str] = None,
+    actor: str = "cpa",
+    reviewed_by: Optional[str] = None,
+) -> Dict[str, Any]:
+    """Execute a balanced post-close RECLASS inside an active BEGIN IMMEDIATE transaction."""
+    assert_ledger_writes_allowed("reclassify a posted journal entry")
+    amt = _validate_int_not_bool(amount_cents, "amount_cents")
+    if amt <= 0:
+        raise ValueError("amount_cents must be a positive integer.")
+    rdate = validate_iso_date(reclass_date)
+    reason_clean = str(reason or "").strip()
+    if not reason_clean:
+        raise ValueError("reason is required when reclassifying a posted journal entry.")
+    actor_clean = _clean_actor(actor)
+    explicit_side: Optional[str] = None
+    if side_to_move is not None:
+        s_up = str(side_to_move).strip().upper()
+        if s_up not in ("DR", "CR"):
+            raise ValueError(f"Invalid side_to_move {side_to_move!r}. Expected 'DR' or 'CR'.")
+        explicit_side = s_up
+
+    rev_clean = str(reviewed_by or "").strip()
+    policy = get_workspace_policy(con)
+    if policy.get("require_two_step_signoff", False):
+        if not rev_clean:
+            raise ValueError(
+                "Two-step sign-off required by workspace policy: pass a distinct `reviewed_by` "
+                "actor to post a post-close reclass entry."
+            )
+        if rev_clean.lower() == actor_clean.lower():
+            raise ValueError(
+                f"Segregation of duties violation: reviewer ({rev_clean!r}) must be distinct from preparer ({actor_clean!r})."
+            )
+
+    orig_je = con.execute(
+        "SELECT id, fund_code, entry_date, description, reference, reverses_entry_id FROM journal_entries WHERE id = ?",
+        (orig_id,),
+    ).fetchone()
+    if orig_je is None:
+        raise ValueError(f"Journal entry #{orig_id} not found.")
+    if orig_je["reverses_entry_id"] is not None:
+        raise ValueError(
+            f"Cannot reclass journal entry #{orig_id}: it is itself a reversal of entry #{orig_je['reverses_entry_id']}."
+        )
+
+    rev_row = con.execute(
+        "SELECT id FROM journal_entries WHERE reverses_entry_id = ?",
+        (orig_id,),
+    ).fetchone()
+    if rev_row is not None:
+        raise ValueError(
+            f"Cannot reclass journal entry #{orig_id}: it has already been reversed by entry #{rev_row['id']}."
+        )
+
+    from_acct = _ensure_account_exists(con, from_account_code)
+    to_acct = _ensure_account_exists(con, to_account_code)
+    if from_acct == to_acct:
+        raise ValueError("from_account_code and to_account_code must be different.")
+
+    for check_acct in (from_acct, to_acct):
+        recon_row = con.execute(
+            """
+            SELECT MAX(rs.period_end) AS max_period_end
+            FROM recon_statements rs
+            JOIN bank_accounts ba ON ba.id = rs.bank_account_id
+            WHERE ba.account_code = ?
+              AND rs.status = 'reconciled'
+            """,
+            (check_acct,),
+        ).fetchone()
+        max_pe = recon_row["max_period_end"] if recon_row is not None else None
+        if max_pe is not None and (
+            str(orig_je["entry_date"]) <= str(max_pe) or rdate <= str(max_pe)
+        ):
+            raise ValueError(
+                f"Cannot reclass account '{check_acct}': bank account is reconciled through {max_pe} "
+                f"(entry_date={orig_je['entry_date']}, reclass_date={rdate})."
+            )
+    vid = _ensure_vendor_exists(con, vendor_id)
+
+    orig_lines = con.execute(
+        """
+        SELECT COALESCE(SUM(debit_cents), 0) AS dr, COALESCE(SUM(credit_cents), 0) AS cr
+        FROM journal_lines
+        WHERE entry_id = ? AND account_code = ?
+        """,
+        (orig_id, from_acct),
+    ).fetchone()
+    orig_dr = int(orig_lines["dr"])
+    orig_cr = int(orig_lines["cr"])
+    if orig_dr == 0 and orig_cr == 0:
+        raise ValueError(
+            f"Journal entry #{orig_id} has no lines on account '{from_acct}'."
+        )
+
+    prior_reclass = con.execute(
+        """
+        SELECT COALESCE(SUM(jl.credit_cents), 0) AS moved_dr,
+               COALESCE(SUM(jl.debit_cents), 0) AS moved_cr
+        FROM journal_lines jl
+        JOIN journal_entries je ON je.id = jl.entry_id
+        WHERE je.reference = ?
+          AND jl.account_code = ?
+          AND NOT EXISTS (
+              SELECT 1 FROM journal_entries rv WHERE rv.reverses_entry_id = je.id
+          )
+        """,
+        (f"RECLASS:{orig_id}", from_acct),
+    ).fetchone()
+    moved_dr = int(prior_reclass["moved_dr"])
+    moved_cr = int(prior_reclass["moved_cr"])
+    rem_dr = max(0, orig_dr - moved_dr)
+    rem_cr = max(0, orig_cr - moved_cr)
+
+    if explicit_side is not None:
+        resolved_side = explicit_side
+        if resolved_side == "DR" and amt > rem_dr:
+            raise ValueError(
+                f"Cannot reclass {amt} debit cents from '{from_acct}' on entry #{orig_id} "
+                f"(original={orig_dr}, already reclassed={moved_dr}, remaining={rem_dr})."
+            )
+        if resolved_side == "CR" and amt > rem_cr:
+            raise ValueError(
+                f"Cannot reclass {amt} credit cents from '{from_acct}' on entry #{orig_id} "
+                f"(original={orig_cr}, already reclassed={moved_cr}, remaining={rem_cr})."
+            )
+    else:
+        if orig_dr > 0 and orig_cr == 0:
+            resolved_side = "DR"
+            if amt > rem_dr:
+                raise ValueError(
+                    f"Cannot reclass {amt} cents from '{from_acct}' on entry #{orig_id} "
+                    f"(original={orig_dr}, already reclassed={moved_dr}, remaining={rem_dr})."
+                )
+        elif orig_cr > 0 and orig_dr == 0:
+            resolved_side = "CR"
+            if amt > rem_cr:
+                raise ValueError(
+                    f"Cannot reclass {amt} cents from '{from_acct}' on entry #{orig_id} "
+                    f"(original={orig_cr}, already reclassed={moved_cr}, remaining={rem_cr})."
+                )
+        else:
+            raise ValueError(
+                f"Entry #{orig_id} has both debit and credit lines on '{from_acct}'; "
+                "pass side_to_move='DR' or 'CR'."
+            )
+
+    if resolved_side == "DR":
+        norm_lines = [
+            {
+                "account_code": to_acct,
+                "debit_cents": amt,
+                "credit_cents": 0,
+                "memo": f"Reclass from {from_acct} (entry #{orig_id}): {reason_clean}",
+            },
+            {
+                "account_code": from_acct,
+                "debit_cents": 0,
+                "credit_cents": amt,
+                "memo": f"Reclass to {to_acct} (entry #{orig_id}): {reason_clean}",
+            },
+        ]
+    else:
+        norm_lines = [
+            {
+                "account_code": from_acct,
+                "debit_cents": amt,
+                "credit_cents": 0,
+                "memo": f"Reclass to {to_acct} (entry #{orig_id}): {reason_clean}",
+            },
+            {
+                "account_code": to_acct,
+                "debit_cents": 0,
+                "credit_cents": amt,
+                "memo": f"Reclass from {from_acct} (entry #{orig_id}): {reason_clean}",
+            },
+        ]
+
+    ref = f"RECLASS:{orig_id}"
+    desc = f"RECLASS #{orig_id} ({from_acct} -> {to_acct}): {reason_clean}"
+    je_res = _insert_entry_tx(
+        con,
+        entry_date=rdate,
+        fund_code=orig_je["fund_code"],
+        description=desc,
+        norm_lines=norm_lines,
+        dr_sum=amt,
+        reference=ref,
+    )
+    new_entry_id = int(je_res["entry_id"])
+    now = _utc_now_iso()
+
+    orig_links = con.execute(
+        """
+        SELECT bank_txn_id, source_document_id, vendor_id
+        FROM entry_links
+        WHERE entry_id = ?
+        ORDER BY id ASC
+        """,
+        (orig_id,),
+    ).fetchall()
+
+    if orig_links:
+        seen_bank_txns: set[int] = set()
+        for lk in orig_links:
+            link_vid = vid if vid is not None else lk["vendor_id"]
+            con.execute(
+                """
+                INSERT INTO entry_links(
+                    entry_id, bank_txn_id, source_document_id, vendor_id, link_type, created_at
+                ) VALUES (?, ?, ?, ?, 'reclass', ?)
+                """,
+                (new_entry_id, lk["bank_txn_id"], lk["source_document_id"], link_vid, now),
+            )
+            if lk["bank_txn_id"] is not None and int(lk["bank_txn_id"]) not in seen_bank_txns:
+                bt_id = int(lk["bank_txn_id"])
+                seen_bank_txns.add(bt_id)
+                _log_review_event(
+                    con,
+                    bt_id,
+                    actor_clean,
+                    "reclass",
+                    {"entry_id": orig_id, "account_code": from_acct},
+                    {
+                        "reclass_entry_id": new_entry_id,
+                        "from_account_code": from_acct,
+                        "to_account_code": to_acct,
+                        "amount_cents": amt,
+                        "side_moved": resolved_side,
+                        "reason": reason_clean,
+                        "reviewed_by": rev_clean,
+                    },
+                    now,
+                )
+    else:
+        con.execute(
+            """
+            INSERT INTO entry_links(
+                entry_id, bank_txn_id, source_document_id, vendor_id, link_type, created_at
+            ) VALUES (?, NULL, NULL, ?, 'reclass', ?)
+            """,
+            (new_entry_id, vid, now),
+        )
+
+    return {
+        "reclass_entry_id": new_entry_id,
+        "original_entry_id": orig_id,
+        "from_account_code": from_acct,
+        "to_account_code": to_acct,
+        "side_moved": resolved_side,
+        "amount_cents": amt,
+        "reclass_date": rdate,
+        "reference": ref,
+        "reason": reason_clean,
+        "entry": je_res,
+    }
 
 
 def reverse_and_reopen_txn(

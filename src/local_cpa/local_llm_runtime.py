@@ -474,14 +474,17 @@ def recommend_tier(hw: HardwareProfile, *, disk_headroom_gb: float = 4.0) -> Run
     can_tier1 = (
         (hw.is_apple_silicon and hw.total_ram_gb >= 14.0)
         or (backend == "cuda" and hw.nvidia_vram_gb >= 7.0)
-        or hw.total_ram_gb >= 24.0
+        or (not (hw.nvidia_gpu_name and hw.nvidia_vram_gb >= 4.0) and hw.total_ram_gb >= 24.0)
     )
     if can_tier1 and hw.free_disk_gb >= tier1.approx_size_gb + disk_headroom_gb:
+        tier1_gpu_layers = (
+            999 if (backend == "metal" or (backend == "cuda" and hw.nvidia_vram_gb >= 7.0)) else 0
+        )
         return RuntimeRecommendation(
             hardware=hw,
             tier=tier1,
             gpu_backend=backend,
-            n_gpu_layers=999 if backend in ("metal", "cuda") else 0,
+            n_gpu_layers=tier1_gpu_layers,
             reason_plain_english=(
                 f"Your computer ({hw.total_ram_gb:.0f} GB memory) is a great fit for the "
                 f"standard offline accounting assistant (~{tier1.approx_size_gb:.1f} GB one-time download)."

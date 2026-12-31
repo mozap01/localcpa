@@ -47,7 +47,7 @@ from typing import Any, Callable, Dict, FrozenSet, List, Optional, Sequence
 from . import __version__
 from .calc import to_bool
 from .client_qa import import_client_answers, list_client_qa_history, promote_client_answer_to_rule
-from .ledger import verify_chain
+from .ledger import ledger_write_guard, verify_chain
 from .mcp_server import (
     MCP_TOOLS,
     SERVER_INFO,
@@ -566,7 +566,7 @@ _TIER_B_TOOL_DEFS: List[Dict[str, Any]] = [
     },
     {
         "name": "smb_triage_transactions",
-        "description": "[Tier B · Staged Review] Triage unposted transactions in staging (approve, owner_draw, transfer, split, ask_client, resolve_answer, exclude_duplicate). Preserves LocalCPA's auto-approve blocklist and exact-cent algebraic split validation; never posts to GL.",
+        "description": "[Tier B · Staged Review] Triage unposted transactions in staging (approve, owner_draw, transfer, split, ask_client, resolve_answer, import_client_answers, exclude_duplicate). Standard staging actions never post to GL; post_to_suspense=true and suspense reclassification (resolve_answer/import_client_answers with target_account_code) post to GL and require allow_ledger_writes (--allow-direct-post).",
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -620,6 +620,7 @@ _TIER_B_TOOL_DEFS: List[Dict[str, Any]] = [
                 },
                 "reason": {"type": "string", "description": "Required for exclude_duplicate."},
                 "actor": {"type": "string", "default": "agent", "description": "Audit trail actor attribution (default 'agent')."},
+                "reviewed_by": {"type": "string", "description": "Optional distinct reviewer actor when workspace requires two-step sign-off for suspense posting/reclassification."},
             },
             "required": ["slug", "action"],
             "additionalProperties": False,
@@ -1139,6 +1140,24 @@ def handle_smb_agent_tool_call(
     # Reject bool and float anywhere on `*_cents` keys
     _validate_all_cents_fields(args)
 
+    with ledger_write_guard(allow_ledger_writes):
+        return _dispatch_smb_agent_tool_call(
+            name,
+            args,
+            allow_ledger_writes=allow_ledger_writes,
+            data_dir=data_dir,
+            inbox_dir=inbox_dir,
+        )
+
+
+def _dispatch_smb_agent_tool_call(
+    name: str,
+    args: Dict[str, Any],
+    *,
+    allow_ledger_writes: bool = False,
+    data_dir: Optional[Path] = None,
+    inbox_dir: Optional[Path] = None,
+) -> Dict[str, Any]:
     # -------------------------------------------------------------------------
     # Tier A — Read-Only
     # -------------------------------------------------------------------------
@@ -1556,22 +1575,6 @@ def handle_smb_agent_tool_call(
             data_dir=data_dir,
         )
 
-    if name == "smb_roll_forward":
-        src_slug = str(args.get("source_slug") or args.get("slug") or "").strip()
-        if not src_slug:
-            raise ValueError("source_slug (or slug) is required for smb_roll_forward.")
-        tgt_ty = _optional_exact_int(args.get("target_tax_year"), "target_tax_year")
-        return roll_forward_workspace(
-            src_slug,
-            target_slug=str(args["target_slug"]).strip() if args.get("target_slug") else None,
-            target_tax_year=tgt_ty,
-            fiscal_year_start=str(args["fiscal_year_start"]).strip() if args.get("fiscal_year_start") else None,
-            fiscal_year_end=str(args["fiscal_year_end"]).strip() if args.get("fiscal_year_end") else None,
-            actor=str(args.get("actor") or "cpa").strip() or "cpa",
-            require_closed=to_bool(args.get("require_closed", False)),
-            data_dir=data_dir,
-        )
-
     if name == "smb_add_bank_account":
         slug = _require_slug(args)
         acct_code = str(args.get("account_code") or "").strip()
@@ -1929,12 +1932,22 @@ def handle_smb_agent_tool_call(
             question = str(args.get("question") or "").strip()
             if not question:
                 raise ValueError("question is required for action='ask_client'.")
+            post_susp = to_bool(args.get("post_to_suspense", False))
+            if post_susp and not allow_ledger_writes:
+                raise PermissionError(
+                    "smb_triage_transactions(action='ask_client', post_to_suspense=True) posts a "
+                    "suspense journal entry and may create a GL account, which is blocked in safe "
+                    "draft-only mode (allow_ledger_writes=False). Opt in via --allow-direct-post "
+                    "or LOCAL_CPA_MCP_ALLOW_WRITES=1, or pass post_to_suspense=False to stage."
+                )
+            reviewed_by = str(args.get("reviewed_by") or "").strip() or None
             res = flag_ask_client(
                 slug,
                 ids,
                 question,
                 actor=actor,
-                post_to_suspense=to_bool(args.get("post_to_suspense", False)),
+                reviewed_by=reviewed_by,
+                post_to_suspense=post_susp,
                 suspense_account_code=str(args.get("suspense_account_code") or "1990").strip() or "1990",
                 data_dir=data_dir,
             )
@@ -1951,6 +1964,7 @@ def handle_smb_agent_tool_call(
                 else None
             )
             vid = _optional_exact_int(args.get("vendor_id"), "vendor_id")
+            reviewed_by = str(args.get("reviewed_by") or "").strip() or None
             res = resolve_client_answer(
                 slug,
                 tid,
@@ -1958,6 +1972,7 @@ def handle_smb_agent_tool_call(
                 target_account_code=target_acct,
                 vendor_id=vid,
                 actor=actor,
+                reviewed_by=reviewed_by,
                 data_dir=data_dir,
             )
             return {"action": action, **res}
@@ -1979,11 +1994,13 @@ def handle_smb_agent_tool_call(
                 if fsize > MAX_FEED_FILE_BYTES:
                     raise ValueError(f"Client answers CSV file exceeds 25 MiB limit ({fsize} bytes).")
                 csv_txt = resolved_csv.read_text(encoding="utf-8-sig")
+            reviewed_by = str(args.get("reviewed_by") or "").strip() or None
             res = import_ask_client_answers(
                 slug,
                 csv_text=csv_txt,
                 answers=args.get("answers") if has_ans else None,
                 actor=actor,
+                reviewed_by=reviewed_by,
                 data_dir=data_dir,
             )
             return {"action": action, **res}
@@ -2110,6 +2127,22 @@ def handle_smb_agent_tool_call(
     # Tier C — Irreversible GL Posting / Final Close / Locks / Policy
     # (Reachable ONLY when allow_ledger_writes=True)
     # -------------------------------------------------------------------------
+    if name == "smb_roll_forward":
+        src_slug = str(args.get("source_slug") or args.get("slug") or "").strip()
+        if not src_slug:
+            raise ValueError("source_slug (or slug) is required for smb_roll_forward.")
+        tgt_ty = _optional_exact_int(args.get("target_tax_year"), "target_tax_year")
+        return roll_forward_workspace(
+            src_slug,
+            target_slug=str(args["target_slug"]).strip() if args.get("target_slug") else None,
+            target_tax_year=tgt_ty,
+            fiscal_year_start=str(args["fiscal_year_start"]).strip() if args.get("fiscal_year_start") else None,
+            fiscal_year_end=str(args["fiscal_year_end"]).strip() if args.get("fiscal_year_end") else None,
+            actor=str(args.get("actor") or "cpa").strip() or "cpa",
+            require_closed=to_bool(args.get("require_closed", False)),
+            data_dir=data_dir,
+        )
+
     if name == "smb_signoff_review":
         slug = _require_slug(args)
         ids = _extract_txn_ids(args)

@@ -3129,7 +3129,10 @@ def firm_overview_dashboard(data_dir: Optional[Path] = None) -> Dict[str, Any]:
         missing_w9_1099_count = 0
         if smb:
             ws_1099 = compute_1099_nec_worksheet(
-                slug, tax_year=effective_1099_year, data_dir=data_dir
+                slug,
+                tax_year=tax_year,
+                threshold_tax_year=effective_1099_year,
+                data_dir=data_dir,
             )
             missing_w9_1099_count = len(ws_1099["w9_chase_list"])
 

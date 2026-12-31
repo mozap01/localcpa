@@ -295,6 +295,7 @@ def compute_1099_nec_worksheet(
     slug: Union[str, Path],
     *,
     tax_year: Optional[int] = None,
+    threshold_tax_year: Optional[int] = None,
     data_dir: Optional[Path] = None,
 ) -> Dict[str, Any]:
     """
@@ -307,8 +308,17 @@ def compute_1099_nec_worksheet(
     payments into reportable rails (checking/savings/ACH/Zelle/check/cash) vs.
     excluded card/TPSO rails (`IRC § 6050W`), applies entity exemptions + legal/medical
     override, and surfaces unmapped payees + missing W-9 chase items.
+
+    When `threshold_tax_year` is explicitly provided (e.g. a TY2027 workspace using
+    provisional TY2026 thresholds prior to IRS inflation guidance), posted transactions
+    are still strictly filtered to `tax_year` (`YYYY-01-01..YYYY-12-31`) while threshold
+    tables resolve against `threshold_tax_year` and a provisional warning is attached.
     """
-    if tax_year is not None:
+    if threshold_tax_year is not None:
+        if isinstance(threshold_tax_year, bool) or not isinstance(threshold_tax_year, int):
+            raise ValueError(f"threshold_tax_year must be an integer, got {threshold_tax_year!r}")
+        get_1099_nec_threshold_cents(threshold_tax_year)
+    elif tax_year is not None:
         # Validate explicit tax_year eagerly before opening the DB
         get_1099_nec_threshold_cents(tax_year)
 
@@ -319,11 +329,21 @@ def compute_1099_nec_worksheet(
             if tax_year is not None
             else _infer_workspace_tax_year(con, resolved_slug, data_dir)
         )
-        threshold_cents = get_1099_nec_threshold_cents(eff_tax_year)
+        eff_threshold_year = (
+            threshold_tax_year if threshold_tax_year is not None else eff_tax_year
+        )
+        threshold_cents = get_1099_nec_threshold_cents(eff_threshold_year)
         approaching_threshold_cents = threshold_cents // 2
-        k_threshold_cents, k_txn_count = get_1099_k_threshold(eff_tax_year)
+        k_threshold_cents, k_txn_count = get_1099_k_threshold(eff_threshold_year)
         authority = TAX_AUTHORITIES.get(
-            f"1099_nec_{eff_tax_year}", TAX_AUTHORITIES["1099_nec_2026"]
+            f"1099_nec_{eff_threshold_year}", TAX_AUTHORITIES["1099_nec_2026"]
+        )
+        threshold_provisional_warning = (
+            f"Provisional threshold: TY{eff_tax_year} 1099-NEC worksheet scanned {eff_tax_year} "
+            f"transactions using TY{eff_threshold_year} statutory threshold ({_fmt_cents(threshold_cents)}) "
+            f"pending IRS TY{eff_tax_year} inflation-adjusted guidance."
+            if eff_threshold_year != eff_tax_year
+            else None
         )
         tax_year = eff_tax_year
 
@@ -337,6 +357,8 @@ def compute_1099_nec_worksheet(
                 "slug": resolved_slug,
                 "db_path": str(db_path),
                 "tax_year": tax_year,
+                "threshold_tax_year": eff_threshold_year,
+                "threshold_provisional_warning": threshold_provisional_warning,
                 "has_smb_schema": False,
                 "threshold_cents": threshold_cents,
                 "threshold_amount": from_cents(threshold_cents),
@@ -860,6 +882,8 @@ def compute_1099_nec_worksheet(
         "slug": resolved_slug,
         "db_path": str(db_path),
         "tax_year": tax_year,
+        "threshold_tax_year": eff_threshold_year,
+        "threshold_provisional_warning": threshold_provisional_warning,
         "has_smb_schema": True,
         "threshold_cents": threshold_cents,
         "threshold_amount": from_cents(threshold_cents),

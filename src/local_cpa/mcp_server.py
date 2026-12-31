@@ -31,6 +31,7 @@ from .ledger import (
     export_trial_balance_md,
     gasb34_bridge_from_ledger,
     init_ledger,
+    ledger_write_guard,
     liquidate_encumbrance,
     post_budget,
     post_entry,
@@ -53,6 +54,8 @@ from .workbook_audit import (
 )
 
 SERVER_INFO = {"name": "local-cpa", "version": __version__}
+SUPPORTED_CORE_MCP_PROTOCOL_VERSIONS = ("2024-11-05", "2025-03-26")
+DEFAULT_CORE_MCP_PROTOCOL_VERSION = "2025-03-26"
 
 LEDGER_WRITE_TOOLS = {
     "ledger_init",
@@ -410,6 +413,28 @@ def handle_tool_call(
             )
         }
 
+    with ledger_write_guard(allow_ledger_writes):
+        return _dispatch_core_tool_call(
+            name,
+            args,
+            allow_ledger_writes=allow_ledger_writes,
+            allow_unconfined_paths=allow_unconfined_paths,
+            default_ledger_path=default_ledger_path,
+            default_rag_path=default_rag_path,
+            data_dir=data_dir,
+        )
+
+
+def _dispatch_core_tool_call(
+    name: str,
+    args: Dict[str, Any],
+    *,
+    allow_ledger_writes: bool = True,
+    allow_unconfined_paths: bool = False,
+    default_ledger_path: Optional[Path] = None,
+    default_rag_path: Optional[Path] = None,
+    data_dir: Optional[Path] = None,
+) -> Dict[str, Any]:
     eff_data_dir = Path(data_dir).expanduser().resolve() if data_dir is not None else None
     base_ledger = default_ledger_path or (
         eff_data_dir / "ledger.sqlite" if eff_data_dir is not None else get_default_ledger_path()
@@ -701,11 +726,17 @@ def handle_jsonrpc_message(
         return {"jsonrpc": "2.0", "id": req_id, "error": {"code": -32602, "message": "Invalid params: expected JSON object"}}
 
     if method == "initialize":
+        requested_ver = str(params.get("protocolVersion") or "").strip()
+        negotiated_ver = (
+            requested_ver
+            if requested_ver in SUPPORTED_CORE_MCP_PROTOCOL_VERSIONS
+            else DEFAULT_CORE_MCP_PROTOCOL_VERSION
+        )
         return {
             "jsonrpc": "2.0",
             "id": req_id,
             "result": {
-                "protocolVersion": "2024-11-05",
+                "protocolVersion": negotiated_ver,
                 "capabilities": {"tools": {}, "prompts": {}},
                 "serverInfo": SERVER_INFO,
             },
