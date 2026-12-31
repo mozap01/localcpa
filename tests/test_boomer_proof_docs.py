@@ -558,6 +558,30 @@ class TestStaticSiteAEO(unittest.TestCase):
         for loc_url in re.findall(r"<loc>(https://localcpa\.app/[^<]*)</loc>", sitemap):
             self.assertIn(loc_url, llms_root, f"llms.txt missing sitemap.xml page {loc_url}")
 
+        # Keep hardware-matched local model repos and anti-sabotage verification gate synced across llms docs
+        from local_cpa.local_llm_runtime import MODEL_TIERS
+
+        for tier in MODEL_TIERS:
+            if tier.repo_id:
+                self.assertIn(
+                    tier.repo_id,
+                    llms_root,
+                    f"llms.txt missing MODEL_TIERS Hugging Face repo {tier.repo_id}",
+                )
+                self.assertIn(
+                    tier.repo_id,
+                    llms_full,
+                    f"site/llms-full.txt missing MODEL_TIERS Hugging Face repo {tier.repo_id}",
+                )
+        for marker in (
+            "Mandatory Verification Gate",
+            "localcpa doctor --verify-setup",
+            "setup --client grok",
+            "cloud_sync_warning",
+        ):
+            self.assertIn(marker, llms_root, f"llms.txt missing agent verification marker {marker!r}")
+            self.assertIn(marker, llms_full, f"site/llms-full.txt missing agent verification marker {marker!r}")
+
     def test_site_robots_sitemap_links_and_metadata_urls(self) -> None:
         site_dir = REPO_ROOT / "site"
         robots = (site_dir / "robots.txt").read_text(encoding="utf-8")

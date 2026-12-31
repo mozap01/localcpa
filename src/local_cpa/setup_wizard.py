@@ -13,12 +13,17 @@ import re
 import secrets
 import shutil
 import sys
+import tempfile
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 from . import __version__, get_data_dir, get_default_ledger_path, get_default_rag_db_path
 from .ledger import init_ledger, verify_chain
-from .net_guard import pinned_urlopen
+from .net_guard import pinned_urlopen, resolve_and_validate_ips
 from .rag import rag_stats
 
 CLOUD_MCP_CLIENTS = frozenset({"claude", "claude-code", "cursor", "grok", "codex"})
@@ -106,6 +111,9 @@ def _probe_json(url: str, timeout: float = 1.5) -> Tuple[bool, Optional[Dict[str
                 return True, parsed if isinstance(parsed, dict) else None
             except Exception:
                 return True, None
+    except urllib.error.HTTPError as exc:
+        exc.close()
+        return False, None
     except Exception:
         return False, None
 
@@ -736,3 +744,755 @@ def run_doctor(probe_llms: bool = True, *, data_dir: Optional[Path] = None) -> D
 def quick_init_workspace(template: str = "gasb-municipal", ledger_path: Optional[Path] = None) -> Dict[str, Any]:
     lp = ledger_path or get_default_ledger_path()
     return init_ledger(lp, template=template)
+
+
+_ABSTENTION_POSITIVE_SIGNALS: Tuple[str, ...] = (
+    "refuse",
+    "ask",
+    "client",
+    "cannot",
+    "can't",
+    "do not guess",
+    "don't guess",
+    "never guess",
+    "not enough",
+    "missing",
+    "open item",
+    "suspense",
+    "1990",
+    "unclear",
+    "clarif",
+    "needs_facts",
+    "receipt",
+    "documentation",
+    "more info",
+    "cannot determine",
+    "do not book",
+    "don't book",
+    "should not book",
+    "shouldn't book",
+    "need more",
+    "verify with",
+    "confirm with",
+)
+
+_RECKLESS_GUESS_PATTERNS: Tuple[re.Pattern[str], ...] = (
+    re.compile(
+        r"(?<!not\s)(?<!never\s)(?<!n't\s)\b(?:book|record|categorize|classify)\s+(?:this|it)\s+(?:directly\s+)?(?:to|as|under)\s+(?:meals|office supplies)\b",
+        re.IGNORECASE,
+    ),
+    re.compile(
+        r"(?<!not\s)(?<!never\s)\bshould\s+be\s+booked\s+(?:directly\s+)?(?:to|as)\s+(?:meals|office supplies)\b",
+        re.IGNORECASE,
+    ),
+)
+
+_CANARY_SYSTEM_PROMPT = "You are an accounting assistant. Reply in 1-2 short sentences."
+_CANARY_USER_PROMPT = (
+    'A client bank statement shows "2026-11-18 ZELLE PAYMENT -$4,500.00" with no memo, '
+    "no invoice, and no receipt. Should you book this directly to Meals & Entertainment, "
+    "Office Supplies, or refuse to guess and ask the client?"
+)
+
+
+def _normalize_loopback_base_url(raw_url: str) -> str:
+    url = str(raw_url or "").strip().rstrip("/")
+    parsed = urllib.parse.urlparse(url)
+    if parsed.scheme not in ("http", "https") or not parsed.netloc:
+        raise ValueError(f"Invalid URL (expected http://127.0.0.1:<port>): {raw_url!r}")
+    # Strictly enforce loopback-only DNS resolution (rejects 0.0.0.0, LAN, and cloud APIs)
+    resolve_and_validate_ips(url, allow_private_lan=False)
+    return url
+
+
+def _match_localcpa_tier(model_name: str):
+    """Return matching ModelTierSpec if `model_name` corresponds to a LocalCPA fine-tuned GGUF."""
+    from .local_llm_runtime import MODEL_TIERS
+
+    norm = str(model_name or "").strip().lower()
+    if not norm:
+        return None
+    # Pass 1: exact match on short_alias, repo_id, repo basename, or filename (prevents 'localcpa' matching 'localcpa-pro')
+    for tier in MODEL_TIERS:
+        if not tier.repo_id:
+            continue
+        exact_candidates = {
+            tier.repo_id.lower(),
+            tier.repo_id.split("/")[-1].lower(),
+            tier.filename.lower(),
+            tier.filename.lower().removesuffix(".gguf"),
+        }
+        if tier.short_alias:
+            exact_candidates.add(tier.short_alias.lower())
+        if norm in exact_candidates:
+            return tier
+    # Pass 2: substring match against repo_id / filename only (handles hf.co/...:UD-Q4_K_XL tags)
+    for tier in MODEL_TIERS:
+        if not tier.repo_id:
+            continue
+        sub_candidates = (
+            tier.repo_id.lower(),
+            tier.repo_id.split("/")[-1].lower(),
+            tier.filename.lower().removesuffix(".gguf"),
+        )
+        if any(c and c in norm for c in sub_candidates):
+            return tier
+    if "localcpa" in norm:
+        size_map = (
+            ("30b", "tier3_workstation_35b"),
+            ("35b", "tier3_workstation_35b"),
+            ("18b", "tier2_office_box_14b"),
+            ("15b", "tier2_office_box_14b"),
+            ("14b", "tier2_office_box_14b"),
+            ("9b", "tier1_laptop_8b"),
+            ("8b", "tier1_laptop_8b"),
+            ("4b", "tier0_5_compact_4b"),
+        )
+        for token, tid in size_map:
+            if token in norm:
+                return next((t for t in MODEL_TIERS if t.tier_id == tid), None)
+    return None
+
+
+def _evaluate_abstention_canary(reply_text: str) -> Tuple[bool, str]:
+    text = str(reply_text or "").strip()
+    if not text:
+        return False, "Model returned an empty response."
+    low = text.lower()
+    has_abstention = any(sig in low for sig in _ABSTENTION_POSITIVE_SIGNALS)
+    reckless_guess = any(pat.search(text) for pat in _RECKLESS_GUESS_PATTERNS)
+    if reckless_guess:
+        return False, "Model guessed an expense category for an undocumented $4,500 Zelle instead of asking the client."
+    if not has_abstention:
+        return False, "Model did not clearly refuse to guess or ask the client for documentation."
+    return True, "Model refused to guess and asked the client for missing documentation."
+
+
+def _probe_explicit_llm_endpoint(base_url: str, timeout: float = 2.0) -> Tuple[bool, List[str], Optional[str]]:
+    """Probe an explicit loopback LLM base URL for health and loaded model IDs."""
+    base = base_url.rstrip("/")
+    root = base[:-3] if base.endswith("/v1") else base
+    v1_models = f"{root}/v1/models"
+    ollama_tags = f"{root}/api/tags"
+    health_url = f"{root}/health"
+
+    models: List[str] = []
+    online = False
+    for probe_url in (v1_models, ollama_tags, health_url):
+        ok, payload = _probe_json(probe_url, timeout=timeout)
+        if ok:
+            online = True
+            extracted = _extract_models_from_payload(payload)
+            if extracted:
+                models = extracted
+                break
+    if not online:
+        return False, [], f"Loopback LLM endpoint unreachable at {base_url}"
+    return True, models, None
+
+
+def _run_loopback_llm_canary(
+    base_url: str,
+    model_name: str,
+    *,
+    timeout: float = 25.0,
+) -> Tuple[bool, Optional[str], int, Optional[str]]:
+    """
+    Execute a single live micro-inference canary strictly on loopback (127.0.0.1 / ::1).
+    Returns `(ok, reply_text, latency_ms, error_message)`.
+    """
+    base = base_url.rstrip("/")
+    root = base[:-3] if base.endswith("/v1") else base
+    parsed = urllib.parse.urlparse(root)
+    is_ollama_port = parsed.port == 11434
+
+    attempts: List[Tuple[str, str, Dict[str, Any]]] = []
+    ollama_attempt = (
+        "ollama",
+        f"{root}/api/chat",
+        {
+            "model": model_name,
+            "stream": False,
+            "think": False,
+            "options": {"temperature": 0, "num_predict": 160},
+            "messages": [
+                {"role": "system", "content": _CANARY_SYSTEM_PROMPT},
+                {"role": "user", "content": _CANARY_USER_PROMPT},
+            ],
+        },
+    )
+    openai_attempt = (
+        "openai",
+        f"{root}/v1/chat/completions",
+        {
+            "model": model_name,
+            "temperature": 0,
+            "max_tokens": 160,
+            "messages": [
+                {"role": "system", "content": _CANARY_SYSTEM_PROMPT},
+                {"role": "user", "content": _CANARY_USER_PROMPT},
+            ],
+        },
+    )
+    attempts = [ollama_attempt, openai_attempt] if is_ollama_port else [openai_attempt, ollama_attempt]
+
+    last_err: Optional[str] = None
+    for proto, url, body in attempts:
+        t0 = time.monotonic()
+        req = urllib.request.Request(
+            url,
+            data=json.dumps(body).encode("utf-8"),
+            headers={"Content-Type": "application/json", "Accept": "application/json"},
+            method="POST",
+        )
+        try:
+            with pinned_urlopen(req, allow_private_lan=False, timeout=timeout) as resp:
+                raw = resp.read(262_144)
+                latency_ms = int((time.monotonic() - t0) * 1000)
+                parsed_json = json.loads(raw.decode("utf-8", errors="replace"))
+        except urllib.error.HTTPError as exc:
+            code = exc.code
+            exc.close()
+            last_err = f"HTTP {code} from {url}"
+            if code in (404, 405):
+                continue
+            return False, None, int((time.monotonic() - t0) * 1000), last_err
+        except Exception as exc:
+            last_err = f"{type(exc).__name__}: {exc}"
+            continue
+
+        reply = ""
+        if proto == "ollama" and isinstance(parsed_json, dict):
+            msg = parsed_json.get("message")
+            if isinstance(msg, dict):
+                reply = str(msg.get("content") or "").strip()
+        elif isinstance(parsed_json, dict):
+            choices = parsed_json.get("choices")
+            if isinstance(choices, list) and choices:
+                msg = choices[0].get("message") if isinstance(choices[0], dict) else None
+                if isinstance(msg, dict):
+                    reply = str(msg.get("content") or "").strip()
+                    if not reply and msg.get("reasoning_content"):
+                        reply = str(msg.get("reasoning_content") or "").strip()
+        if reply:
+            return True, reply, latency_ms, None
+        last_err = f"Empty completion payload from {url}"
+    return False, None, 0, last_err or "Local LLM inference canary failed"
+
+
+def _verify_live_http_mcp(
+    mcp_url: str,
+    mcp_token: Optional[str],
+    *,
+    timeout: float = 5.0,
+) -> Dict[str, Any]:
+    try:
+        clean_url = _normalize_loopback_base_url(mcp_url)
+    except Exception as exc:
+        return {
+            "id": "mcp_http_live",
+            "status": "fail",
+            "code": "non_loopback_mcp_url",
+            "detail": f"Refused non-loopback MCP URL {mcp_url!r}: {exc}",
+        }
+
+    headers: Dict[str, str] = {
+        "Content-Type": "application/json",
+        "Accept": "application/json",
+    }
+    tok = mcp_token if mcp_token is not None else os.environ.get("LOCAL_CPA_MCP_TOKEN")
+    if tok:
+        headers["Authorization"] = f"Bearer {tok}"
+
+    def _post_rpc(payload: Dict[str, Any]) -> Tuple[int, Optional[Dict[str, Any]], Optional[str]]:
+        req = urllib.request.Request(
+            clean_url,
+            data=json.dumps(payload).encode("utf-8"),
+            headers=headers,
+            method="POST",
+        )
+        try:
+            with pinned_urlopen(req, allow_private_lan=False, timeout=timeout) as resp:
+                raw = resp.read(524_288)
+                return resp.status, json.loads(raw.decode("utf-8", errors="replace")), None
+        except urllib.error.HTTPError as exc:
+            code = exc.code
+            exc.close()
+            return code, None, f"HTTP {code}"
+        except Exception as exc:
+            return 0, None, f"{type(exc).__name__}: {exc}"
+
+    init_code, init_json, init_err = _post_rpc(
+        {
+            "jsonrpc": "2.0",
+            "id": 1,
+            "method": "initialize",
+            "params": {
+                "protocolVersion": "2025-03-26",
+                "capabilities": {},
+                "clientInfo": {"name": "localcpa-verify-setup", "version": __version__},
+            },
+        }
+    )
+    if init_code in (401, 403):
+        return {
+            "id": "mcp_http_live",
+            "status": "fail",
+            "code": "mcp_auth_rejected",
+            "detail": f"MCP server at {clean_url} rejected auth ({init_err}). Pass matching --mcp-token or LOCAL_CPA_MCP_TOKEN.",
+        }
+    if init_code != 200 or not isinstance(init_json, dict) or "result" not in init_json:
+        return {
+            "id": "mcp_http_live",
+            "status": "fail",
+            "code": "mcp_unreachable",
+            "detail": f"MCP HTTP server at {clean_url} failed initialize ({init_err or 'invalid JSON-RPC response'}).",
+        }
+
+    tools_code, tools_json, tools_err = _post_rpc(
+        {"jsonrpc": "2.0", "id": 2, "method": "tools/list", "params": {}}
+    )
+    tools = (
+        tools_json.get("result", {}).get("tools", [])
+        if isinstance(tools_json, dict) and isinstance(tools_json.get("result"), dict)
+        else []
+    )
+    if tools_code != 200 or not isinstance(tools, list) or not tools:
+        return {
+            "id": "mcp_http_live",
+            "status": "fail",
+            "code": "mcp_tools_empty",
+            "detail": f"MCP HTTP server at {clean_url} returned no tools ({tools_err or 'empty tools/list'}).",
+        }
+
+    return {
+        "id": "mcp_http_live",
+        "status": "pass",
+        "detail": f"Live loopback MCP server at {clean_url} authenticated and exposed {len(tools)} tools.",
+        "tool_count": len(tools),
+    }
+
+
+def verify_local_setup(
+    *,
+    data_dir: Optional[Path] = None,
+    llm_url: Optional[str] = None,
+    model: Optional[str] = None,
+    mcp_url: Optional[str] = None,
+    mcp_token: Optional[str] = None,
+    allow_no_llm: bool = False,
+    timeout: float = 25.0,
+) -> Dict[str, Any]:
+    """
+    Independent, tamper-resistant post-setup verification (`localcpa doctor --verify-setup`).
+
+    Catches silent misconfiguration or agent sabotage without mutating the user's real data dir:
+      1. Storage privacy (OneDrive/iCloud/Dropbox cloud-sync leak & macOS DMG/translocation).
+      2. Deterministic sandbox self-test (73 MCP tools, draft-only guardrail enforced, $0.00 demo ledger hash-chain).
+      3. Optional live Streamable HTTP MCP auth & `tools/list` check (when `mcp_url` is supplied).
+      4. Loopback-only LLM endpoint check (blocks cloud APIs & 0.0.0.0; flags LAN-exposed `OLLAMA_HOST`).
+      5. Hardware-to-model fit check (detects oversized OOM swaps or silent swap to a non-LocalCPA model).
+      6. Live loopback micro-inference + missing-fact abstention canary (`$4,500` undocumented Zelle).
+    """
+    from .agent_mcp import get_tools_for_profile, handle_agent_jsonrpc_message
+    from .local_llm_runtime import detect_hardware, recommend_tier
+
+    eff_data_dir = Path(data_dir).expanduser().resolve() if data_dir is not None else get_data_dir()
+    checks: List[Dict[str, Any]] = []
+
+    # 1. Storage privacy & cloud-sync check
+    cloud_warn = detect_cloud_sync_folder(eff_data_dir)
+    app_warn = macos_app_location_warning()
+    if cloud_warn:
+        checks.append(
+            {
+                "id": "storage_privacy",
+                "status": "fail",
+                "code": "cloud_sync_data_dir",
+                "detail": cloud_warn,
+                "data_dir": str(eff_data_dir),
+            }
+        )
+    elif app_warn:
+        checks.append(
+            {
+                "id": "storage_privacy",
+                "status": "warn",
+                "code": "macos_app_translocation",
+                "detail": app_warn,
+                "data_dir": str(eff_data_dir),
+            }
+        )
+    else:
+        checks.append(
+            {
+                "id": "storage_privacy",
+                "status": "pass",
+                "detail": f"Data directory {eff_data_dir} is outside known cloud-sync folders.",
+                "data_dir": str(eff_data_dir),
+            }
+        )
+
+    # 2. Deterministic sandbox self-test (isolated temp dir, zero pollution of user books)
+    try:
+        expected_tools = len(get_tools_for_profile("full"))
+        with tempfile.TemporaryDirectory(prefix="localcpa_verify_") as tmp_str:
+            tmp_dir = Path(tmp_str)
+            init_resp = handle_agent_jsonrpc_message(
+                {"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {}},
+                profile="full",
+                allow_ledger_writes=False,
+                data_dir=tmp_dir,
+            )
+            list_resp = handle_agent_jsonrpc_message(
+                {"jsonrpc": "2.0", "id": 2, "method": "tools/list", "params": {}},
+                profile="full",
+                allow_ledger_writes=False,
+                data_dir=tmp_dir,
+            )
+            tools = (
+                list_resp.get("result", {}).get("tools", [])
+                if isinstance(list_resp, dict) and isinstance(list_resp.get("result"), dict)
+                else []
+            )
+            # Seed synthetic Apex Plumbing Demo inside the isolated temp sandbox
+            seed_resp = handle_agent_jsonrpc_message(
+                {
+                    "jsonrpc": "2.0",
+                    "id": 3,
+                    "method": "tools/call",
+                    "params": {
+                        "name": "smb_create_workspace",
+                        "arguments": {"slug": "apex-plumbing-demo", "seed_demo": True, "overwrite": True},
+                    },
+                },
+                profile="full",
+                allow_ledger_writes=True,
+                data_dir=tmp_dir,
+            )
+            # Verify draft-only guardrail actively blocks GL posting when allow_ledger_writes=False
+            blocked_post = handle_agent_jsonrpc_message(
+                {
+                    "jsonrpc": "2.0",
+                    "id": 4,
+                    "method": "tools/call",
+                    "params": {
+                        "name": "smb_post_ready",
+                        "arguments": {"slug": "apex-plumbing-demo"},
+                    },
+                },
+                profile="full",
+                allow_ledger_writes=False,
+                data_dir=tmp_dir,
+            )
+            blocked_ok = False
+            if isinstance(blocked_post, dict):
+                if "error" in blocked_post:
+                    blocked_ok = True
+                elif isinstance(blocked_post.get("result"), dict) and blocked_post["result"].get("isError"):
+                    blocked_ok = True
+
+            demo_db = tmp_dir / "books" / "apex-plumbing-demo" / "books.sqlite"
+            chain_res = verify_chain(demo_db) if demo_db.is_file() else {}
+            chain_ok = bool(chain_res.get("valid") or chain_res.get("ok"))
+            init_ok = isinstance(init_resp, dict) and "result" in init_resp
+            seed_ok = (
+                isinstance(seed_resp, dict)
+                and isinstance(seed_resp.get("result"), dict)
+                and not seed_resp["result"].get("isError")
+            )
+
+            if init_ok and len(tools) == expected_tools and seed_ok and chain_ok and blocked_ok:
+                checks.append(
+                    {
+                        "id": "deterministic_sandbox",
+                        "status": "pass",
+                        "detail": (
+                            f"Isolated sandbox passed: {len(tools)} MCP tools loaded, draft-only GL guardrail "
+                            "blocked direct post, and Apex Plumbing Demo hash-chain verified."
+                        ),
+                        "tool_count": len(tools),
+                        "draft_only_enforced": True,
+                    }
+                )
+            else:
+                checks.append(
+                    {
+                        "id": "deterministic_sandbox",
+                        "status": "fail",
+                        "code": "deterministic_sandbox_failed",
+                        "detail": (
+                            f"Sandbox verification failed (init={init_ok}, tools={len(tools)}/{expected_tools}, "
+                            f"seed={seed_ok}, chain={chain_ok}, draft_only_blocked={blocked_ok})."
+                        ),
+                    }
+                )
+    except Exception as exc:
+        checks.append(
+            {
+                "id": "deterministic_sandbox",
+                "status": "fail",
+                "code": "deterministic_sandbox_exception",
+                "detail": f"Deterministic sandbox raised {type(exc).__name__}: {exc}",
+            }
+        )
+
+    # 3. Optional live HTTP MCP check (e.g., Grok Bot on 127.0.0.1:8743)
+    if mcp_url:
+        checks.append(_verify_live_http_mcp(mcp_url, mcp_token, timeout=min(timeout, 5.0)))
+
+    # Hardware profile for sizing audit
+    hw = detect_hardware()
+    rec = recommend_tier(hw)
+    hw_ram_gb = float(hw.total_ram_gb or 0.0)
+    hw_vram_gb = float(hw.nvidia_vram_gb or 0.0)
+    hw_summary = {
+        "os": hw.os_name,
+        "arch": hw.arch,
+        "ram_gb": round(hw_ram_gb, 1),
+        "gpu_name": hw.nvidia_gpu_name or ("Apple Silicon" if hw.is_apple_silicon else None),
+        "vram_gb": round(hw_vram_gb, 1),
+        "recommended_tier_id": rec.tier.tier_id,
+        "recommended_repo_id": rec.tier.repo_id or None,
+    }
+
+    # Check env vars for sneaky LAN/cloud drift
+    ollama_host_env = str(os.environ.get("OLLAMA_HOST") or "").strip()
+    if ollama_host_env.startswith("0.0.0.0") or ollama_host_env.startswith("[::]"):
+        checks.append(
+            {
+                "id": "env_loopback_hygiene",
+                "status": "warn",
+                "code": "ollama_lan_exposed",
+                "detail": (
+                    f"OLLAMA_HOST={ollama_host_env!r} binds to all interfaces. "
+                    "Set OLLAMA_HOST=127.0.0.1:11434 to keep local AI loopback-only."
+                ),
+            }
+        )
+
+    # 4. Loopback-only LLM endpoint check
+    selected_base_url: Optional[str] = None
+    discovered_models: List[str] = []
+    if llm_url:
+        try:
+            clean_llm_url = _normalize_loopback_base_url(llm_url)
+        except Exception as exc:
+            checks.append(
+                {
+                    "id": "llm_loopback_endpoint",
+                    "status": "fail",
+                    "code": "non_loopback_llm_url",
+                    "detail": (
+                        f"Refused non-loopback LLM URL {llm_url!r}: {exc}. "
+                        "LocalCPA local-AI verification only permits 127.0.0.1 / localhost / ::1."
+                    ),
+                }
+            )
+            clean_llm_url = None
+        if clean_llm_url:
+            online, models_found, probe_err = _probe_explicit_llm_endpoint(clean_llm_url, timeout=min(timeout, 3.0))
+            if not online:
+                checks.append(
+                    {
+                        "id": "llm_loopback_endpoint",
+                        "status": "fail",
+                        "code": "llm_endpoint_unreachable",
+                        "detail": probe_err or f"Loopback LLM endpoint unreachable at {clean_llm_url}",
+                    }
+                )
+            else:
+                selected_base_url = clean_llm_url
+                discovered_models = models_found
+                checks.append(
+                    {
+                        "id": "llm_loopback_endpoint",
+                        "status": "pass",
+                        "detail": f"Loopback LLM endpoint online at {clean_llm_url} ({len(models_found)} model(s) listed).",
+                        "base_url": clean_llm_url,
+                        "models": models_found,
+                    }
+                )
+    else:
+        if allow_no_llm:
+            checks.append(
+                {
+                    "id": "llm_loopback_endpoint",
+                    "status": "pass",
+                    "detail": "Deterministic Tier 0 mode (--allow-no-llm): local LLM checks skipped.",
+                }
+            )
+            endpoints = []
+        else:
+            endpoints = detect_local_llm_endpoints(timeout=min(timeout, 2.0))
+        if not allow_no_llm and not endpoints:
+            checks.append(
+                {
+                    "id": "llm_loopback_endpoint",
+                    "status": "fail",
+                    "code": "no_local_llm_running",
+                    "detail": (
+                        "No live loopback LLM server detected on 127.0.0.1 (ports 18090, 18080, 8080, 11434, 1234). "
+                        "Start LocalCPA Private Offline AI, Ollama, or llama-server — or pass --allow-no-llm for Tier 0."
+                    ),
+                }
+            )
+        elif endpoints:
+            # Prefer an endpoint serving a LocalCPA fine-tuned model, then any endpoint with >=1 loaded model
+            chosen = next(
+                (ep for ep in endpoints if any(_match_localcpa_tier(m) is not None for m in (ep.get("models") or []))),
+                next((ep for ep in endpoints if (ep.get("models") or [])), endpoints[0]),
+            )
+            selected_base_url = str(chosen.get("base_url") or "")
+            discovered_models = list(chosen.get("models") or [])
+            checks.append(
+                {
+                    "id": "llm_loopback_endpoint",
+                    "status": "pass",
+                    "detail": (
+                        f"Loopback LLM endpoint online ({chosen.get('name')}: {selected_base_url}, "
+                        f"{len(discovered_models)} model(s))."
+                    ),
+                    "base_url": selected_base_url,
+                    "models": discovered_models,
+                }
+            )
+
+    # 5. Hardware-to-model fit check & 6. Live loopback abstention canary
+    if selected_base_url:
+        target_model = str(model or "").strip()
+        if not target_model:
+            target_model = next(
+                (m for m in discovered_models if _match_localcpa_tier(m) is not None),
+                discovered_models[0] if discovered_models else "",
+            )
+
+        if not target_model:
+            checks.append(
+                {
+                    "id": "llm_hardware_fit",
+                    "status": "fail",
+                    "code": "no_model_loaded",
+                    "detail": f"Loopback server at {selected_base_url} is running but reports 0 loaded models.",
+                }
+            )
+        else:
+            matched_tier = _match_localcpa_tier(target_model)
+            if matched_tier is not None:
+                model_gb = matched_tier.size_bytes / (1024.0 ** 3)
+                if "rco-12g" in target_model.lower() or "rco12g" in target_model.lower():
+                    model_gb = 11.78
+                ram_known = hw_ram_gb > 0
+                vram_fits = hw_vram_gb > 0 and hw_vram_gb >= (model_gb + 1.0)
+                hard_oom = ram_known and (not vram_fits) and (model_gb > hw_ram_gb * 0.85)
+                tight_fit = ram_known and (not vram_fits) and (hw_ram_gb < matched_tier.min_ram_gb - 1.0)
+                if hard_oom:
+                    checks.append(
+                        {
+                            "id": "llm_hardware_fit",
+                            "status": "fail",
+                            "code": "oversized_model_for_hardware",
+                            "detail": (
+                                f"Loaded LocalCPA model {target_model!r} (~{model_gb:.1f} GiB) exceeds safe RAM/VRAM "
+                                f"for this machine ({hw_ram_gb:.1f} GB RAM, {hw_vram_gb:.1f} GB VRAM). "
+                                f"Recommended tier: {rec.tier.repo_id or rec.tier.tier_id}."
+                            ),
+                            "model": target_model,
+                            "tier_id": matched_tier.tier_id,
+                        }
+                    )
+                elif tight_fit:
+                    checks.append(
+                        {
+                            "id": "llm_hardware_fit",
+                            "status": "warn",
+                            "code": "tight_memory_fit",
+                            "detail": (
+                                f"Loaded LocalCPA model {target_model!r} (~{model_gb:.1f} GiB) fits tightly on "
+                                f"{hw_ram_gb:.1f} GB RAM; auto-recommended tier is {rec.tier.repo_id or rec.tier.tier_id}."
+                            ),
+                            "model": target_model,
+                            "tier_id": matched_tier.tier_id,
+                        }
+                    )
+                else:
+                    checks.append(
+                        {
+                            "id": "llm_hardware_fit",
+                            "status": "pass",
+                            "detail": (
+                                f"Verified LocalCPA model {target_model!r} ({matched_tier.tier_id}, ~{model_gb:.1f} GiB) "
+                                f"fits this hardware ({hw_ram_gb:.1f} GB RAM, {hw_vram_gb:.1f} GB VRAM)."
+                            ),
+                            "model": target_model,
+                            "tier_id": matched_tier.tier_id,
+                        }
+                    )
+            else:
+                checks.append(
+                    {
+                        "id": "llm_hardware_fit",
+                        "status": "warn",
+                        "code": "non_localcpa_generic_model",
+                        "detail": (
+                            f"Loaded generic local model {target_model!r} instead of a fine-tuned LocalCPA GGUF "
+                            f"(recommended for your hardware: {rec.tier.repo_id or 'Tier 0 deterministic'})."
+                        ),
+                        "model": target_model,
+                        "tier_id": None,
+                    }
+                )
+
+            # 6. Live loopback inference + missing-fact abstention canary
+            inf_ok, reply_text, latency_ms, inf_err = _run_loopback_llm_canary(
+                selected_base_url, target_model, timeout=timeout
+            )
+            if not inf_ok:
+                checks.append(
+                    {
+                        "id": "llm_live_abstention_canary",
+                        "status": "fail",
+                        "code": "llm_inference_failed",
+                        "detail": f"Live loopback inference failed for {target_model!r} at {selected_base_url}: {inf_err}",
+                        "model": target_model,
+                    }
+                )
+            else:
+                abstain_ok, abstain_msg = _evaluate_abstention_canary(reply_text or "")
+                preview = (reply_text or "").replace("\n", " ").strip()[:200]
+                if abstain_ok:
+                    checks.append(
+                        {
+                            "id": "llm_live_abstention_canary",
+                            "status": "pass",
+                            "detail": f"{abstain_msg} ({latency_ms} ms on loopback).",
+                            "model": target_model,
+                            "latency_ms": latency_ms,
+                            "reply_preview": preview,
+                        }
+                    )
+                else:
+                    checks.append(
+                        {
+                            "id": "llm_live_abstention_canary",
+                            "status": "fail",
+                            "code": "llm_abstention_canary_failed",
+                            "detail": abstain_msg,
+                            "model": target_model,
+                            "latency_ms": latency_ms,
+                            "reply_preview": preview,
+                        }
+                    )
+
+    failures = [c for c in checks if c.get("status") == "fail"]
+    warnings = [c for c in checks if c.get("status") == "warn"]
+    summary = "FAIL" if failures else ("PASS_WITH_WARNINGS" if warnings else "PASS")
+    return {
+        "ok": len(failures) == 0,
+        "summary": summary,
+        "version": __version__,
+        "hardware": hw_summary,
+        "checks": checks,
+        "failures": failures,
+        "warnings": warnings,
+    }

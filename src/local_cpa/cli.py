@@ -67,7 +67,7 @@ from .review import (
     upsert_vendor,
 )
 from .schema_smb import get_active_period_lock, set_period_lock, set_workspace_policy
-from .setup_wizard import configure_mcp_client, run_doctor
+from .setup_wizard import configure_mcp_client, run_doctor, verify_local_setup
 from .pdf_intake import PdfIntakeDependencyError, import_bank_pdf
 from .prior_book_audit import audit_prior_bookkeeper, render_prior_book_audit_md
 from .receipt_ocr import DEFAULT_OLLAMA_URL, ocr_receipt
@@ -160,6 +160,17 @@ def main(argv: Optional[List[str]] = None) -> None:
         help="Check LocalCPA health, ledger hash chain, RAG index, and local LLM servers",
     )
     sp_doc.add_argument("--no-probe", action="store_true", help="Skip localhost LLM port probing")
+    sp_doc.add_argument(
+        "--verify-setup",
+        action="store_true",
+        help="Run tamper-resistant post-setup verification (loopback-only LLM, hardware fit, live abstention canary, draft-only MCP sandbox)",
+    )
+    sp_doc.add_argument("--llm-url", default=None, help="Explicit loopback LLM base URL to verify with --verify-setup")
+    sp_doc.add_argument("--model", default=None, help="Explicit local model ID to verify with --verify-setup")
+    sp_doc.add_argument("--mcp-url", default=None, help="Optional live Streamable HTTP MCP URL (e.g. http://127.0.0.1:8743/mcp) to verify")
+    sp_doc.add_argument("--mcp-token", default=None, help="Optional Bearer token for --mcp-url (defaults to LOCAL_CPA_MCP_TOKEN)")
+    sp_doc.add_argument("--allow-no-llm", action="store_true", help="Pass --verify-setup in Tier 0 deterministic-only mode with no local LLM running")
+    sp_doc.add_argument("--timeout", type=float, default=25.0, help="Timeout in seconds for live loopback inference canary (default: 25)")
 
     # --- setup ---
     sp_set = sub.add_parser("setup", help="Auto-configure an MCP client (Claude Desktop, Claude Code sandbox, Cursor, Grok, Codex, omp) with LocalCPA")
@@ -920,6 +931,20 @@ def main(argv: Optional[List[str]] = None) -> None:
         return
 
     if args.group == "doctor":
+        if args.verify_setup:
+            ver_res = verify_local_setup(
+                data_dir=args.data_dir,
+                llm_url=args.llm_url,
+                model=args.model,
+                mcp_url=args.mcp_url,
+                mcp_token=args.mcp_token,
+                allow_no_llm=args.allow_no_llm,
+                timeout=args.timeout,
+            )
+            print(json.dumps(ver_res, indent=2))
+            if not ver_res.get("ok"):
+                sys.exit(1)
+            return
         if args.data_dir is not None:
             prev_home = os.environ.get("LOCAL_CPA_HOME")
             os.environ["LOCAL_CPA_HOME"] = str(args.data_dir.expanduser())
