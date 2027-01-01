@@ -90,8 +90,9 @@ class TestPreferencesAndBatchApprove(unittest.TestCase):
             self.assertEqual(load_preferences(data_dir=ddir), saved)
 
             pfile = ddir / "preferences.json"
-            mode = stat.S_IMODE(os.stat(pfile).st_mode)
-            self.assertEqual(mode, 0o600)
+            if os.name == "posix":
+                mode = stat.S_IMODE(os.stat(pfile).st_mode)
+                self.assertEqual(mode, 0o600)
 
             with self.assertRaises(ValueError):
                 save_preferences({"ai_strictness": "yolo"}, data_dir=ddir)
