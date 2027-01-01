@@ -447,7 +447,7 @@ class TestOnboardingGuardrailsAndPackaging(unittest.TestCase):
         self.assertEqual(captured["kwargs"]["width"], 1360)
         self.assertEqual(captured["kwargs"]["height"], 880)
         self.assertEqual(captured["kwargs"]["min_size"], (960, 640))
-        self.assertEqual(captured["kwargs"]["background_color"], "#faf9f5")
+        self.assertEqual(captured["kwargs"]["background_color"], "#141615")
         # Zero _js_api attribute-traversal surface: js_api must be None and only explicit closures exposed
         self.assertIsNone(captured["kwargs"]["js_api"])
         self.assertEqual(set(fake_window.exposed.keys()), {"ping", "save_base64_file", "save_file", "quit_app"})
@@ -756,7 +756,7 @@ class TestOnboardingGuardrailsAndPackaging(unittest.TestCase):
         self.assertEqual(captured["width"], 1177)
         self.assertEqual(captured["height"], 604)
         self.assertEqual(captured["min_size"], (960, 513))
-        self.assertEqual(captured["background_color"], "#faf9f5")
+        self.assertEqual(captured["background_color"], "#141615")
 
     def test_desktop_launcher_windows_edge_app_fallback_and_process_watcher(self) -> None:
         launcher = _load_desktop_launcher()

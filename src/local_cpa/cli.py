@@ -512,7 +512,7 @@ def main(argv: Optional[List[str]] = None) -> None:
         default=None,
         help="Local LLM model name (default: auto-detect from local server; fallback qwen3:8b)",
     )
-    sp.add_argument("--max-groups", type=int, default=100)
+    sp.add_argument("--max-groups", type=int, default=None)
     sp.add_argument("--allow-private-lan", action="store_true")
 
     sp = _add_smb_parser("lock-period", help="Record an immutable soft_lock, hard_lock, or reopen event")

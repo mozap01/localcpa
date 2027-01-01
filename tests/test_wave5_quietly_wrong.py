@@ -131,7 +131,7 @@ class TestWave5QuietlyWrongDetectors(unittest.TestCase):
         self.assertEqual(acme_cluster["severity"], "high")
 
         amzn_cluster = next(
-            (c for c in clusters_res["clusters"] if any("AMZN" in a for a in c["aliases"])), None
+            (c for c in clusters_res["clusters"] if any("AMAZON" in a or "AMZN" in a for a in c["aliases"])), None
         )
         self.assertIsNotNone(amzn_cluster)
         assert amzn_cluster is not None

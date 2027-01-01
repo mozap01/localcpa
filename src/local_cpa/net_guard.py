@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import http.client
 import ipaddress
+import re
 import socket
 import ssl
 import urllib.parse
@@ -33,6 +34,9 @@ _RFC1918_NETWORKS: Tuple[ipaddress.IPv4Network, ...] = (
     ipaddress.ip_network("192.168.0.0/16"),
 )
 _IPV6_ULA_NETWORK = ipaddress.ip_network("fc00::/7")
+_PRIVATE_LAN_SUFFIXES: Tuple[str, ...] = (".local", ".lan", ".internal", ".home.arpa")
+_SINGLE_LABEL_HOST_RE = re.compile(r"^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$")
+_DNS_LABEL_RE = re.compile(r"^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$")
 
 
 class _NoRedirectHandler(urllib.request.HTTPRedirectHandler):
@@ -78,6 +82,35 @@ def _is_ip_allowed(ip: IPAddress, *, allow_private_lan: bool) -> bool:
     return False
 
 
+def is_allowed_private_lan_hostname(host: str) -> bool:
+    """
+    Return True only for literal IPs, `localhost`, single-label LAN hostnames without dots
+    (e.g. `desktop`), or private LAN suffixes (`.local`, `.lan`, `.internal`, `.home.arpa`).
+    Rejects multi-label public FQDNs (e.g. `secret.evil.com`) before `socket.getaddrinfo()`
+    so arbitrary public domains can never leak an outbound DNS query.
+    """
+    h = (host or "").strip().lower().strip("[]")
+    if not h or "%" in h:
+        return False
+    try:
+        ipaddress.ip_address(h)
+        return True
+    except ValueError:
+        pass
+    h_nodot = h.rstrip(".")
+    if not h_nodot:
+        return False
+    if h_nodot == "localhost":
+        return True
+    if "." not in h_nodot:
+        return bool(_SINGLE_LABEL_HOST_RE.fullmatch(h_nodot))
+    for suffix in _PRIVATE_LAN_SUFFIXES:
+        if h_nodot.endswith(suffix) and len(h_nodot) > len(suffix):
+            labels = h_nodot.split(".")
+            return all(bool(_DNS_LABEL_RE.fullmatch(lbl)) for lbl in labels)
+    return False
+
+
 def resolve_and_validate_ips(
     url: str,
     *,
@@ -89,20 +122,47 @@ def resolve_and_validate_ips(
     `allow_private_lan=True`), and return `(validated_ips, orig_host, port)` with
     deduplicated IPs in resolution order.
 
-    Rejects public, link-local (including cloud metadata 169.254.169.254),
-    unspecified (0.0.0.0 / ::), and multicast IP addresses.
+    Rejects credentials, query/fragment components, backslashes, port 0, public FQDNs,
+    public IPs, link-local (including cloud metadata 169.254.169.254), unspecified
+    (0.0.0.0 / ::), and multicast IP addresses.
     """
     if not isinstance(url, str) or not url.strip():
         raise ValueError("Privacy guard: invalid local LLM URL.")
-    parsed = urllib.parse.urlparse(url.strip())
+    clean = url.strip()
+    if "\\" in clean or any(ord(ch) < 32 or ord(ch) == 127 for ch in clean):
+        raise ValueError("Privacy guard: invalid characters in local LLM URL.")
+    if "?" in clean or "#" in clean:
+        raise ValueError("Privacy guard: query strings and fragments are not permitted in local LLM URL.")
+
+    parsed = urllib.parse.urlparse(clean)
     if parsed.scheme not in ("http", "https") or not parsed.hostname:
         raise ValueError("Privacy guard: invalid local LLM URL (expected http:// or https:// with hostname).")
+    if parsed.username is not None or parsed.password is not None:
+        raise ValueError("Privacy guard: credentials are not permitted in local LLM URL.")
+    if parsed.query or parsed.fragment:
+        raise ValueError("Privacy guard: query strings and fragments are not permitted in local LLM URL.")
+
+    try:
+        explicit_port = parsed.port
+    except ValueError as exc:
+        raise ValueError(f"Privacy guard: invalid port in local LLM URL: {exc}") from exc
+    if explicit_port is not None:
+        if explicit_port <= 0 or explicit_port > 65535:
+            raise ValueError(f"Privacy guard: invalid port {explicit_port} in local LLM URL.")
+        port = explicit_port
+    else:
+        port = 443 if parsed.scheme == "https" else 80
 
     orig_host = parsed.hostname.strip().lower().strip("[]")
     if not allow_private_lan and not is_loopback_host(orig_host):
         raise ValueError(
             f"Privacy guard blocked '{orig_host}' — LocalCPA only connects to AI running on this computer "
             "(unless Office LAN is enabled)."
+        )
+    if allow_private_lan and not is_allowed_private_lan_hostname(orig_host):
+        raise ValueError(
+            f"Privacy guard blocked '{orig_host}' — only literal private IPs, localhost, "
+            "single-label LAN names, or .local/.lan/.internal/.home.arpa hosts are allowed."
         )
 
     # If hostname is a literal IP, validate it before calling getaddrinfo as well
@@ -121,7 +181,6 @@ def resolve_and_validate_ips(
             "(unless Office LAN is enabled)."
         )
 
-    port = parsed.port or (443 if parsed.scheme == "https" else 80)
     try:
         infos = socket.getaddrinfo(orig_host, port, type=socket.SOCK_STREAM)
     except OSError as exc:

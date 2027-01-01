@@ -671,6 +671,213 @@ class TestLocalLLMRuntime(unittest.TestCase):
             self.assertIn("startupTimeoutMs: 0", overlay_txt)
             self.assertIn("--config", res["recommended_launch"])
 
+    def test_upgrade_preserves_working_model_auto_start_and_flags(self) -> None:
+        mac16 = HardwareProfile("darwin", "arm64", 16.0, 80.0, True, None, 0.0)
+        bin_name = "llama-server.exe" if os.name == "nt" else "llama-server"
+        with tempfile.TemporaryDirectory() as td:
+            base = Path(td)
+            models_dir = base / "models"
+            llama_dir = base / "runtime" / "llama"
+            models_dir.mkdir(parents=True)
+            llama_dir.mkdir(parents=True)
+            fake_bin = llama_dir / bin_name
+            fake_bin.write_bytes(b"#!/bin/sh\nexit 0\n")
+            if os.name != "nt":
+                os.chmod(fake_bin, 0o700)
+
+            # Simulate an older LocalCPA model already on disk when tier1_laptop_8b bumped to a newer filename
+            old_9b = "LocalCPA-Qwen3.5-9B-v0.3.4-UD-Tacita-SeqGPTQ-d10.gguf"
+            (models_dir / old_9b).write_bytes(b"GGUF-OLD-9B")
+            mgr = LocalAIRuntimeManager(data_dir=base)
+
+            # 1. Legacy pref (no `filename` key yet) pointing to tier1_laptop_8b whose new filename isn't downloaded
+            (base / "runtime" / "local_ai_pref.json").write_text(
+                json.dumps({"auto_start": True, "tier_id": "tier1_laptop_8b", "custom_filename": ""}),
+                encoding="utf-8",
+            )
+            with mock.patch("local_cpa.local_llm_runtime.detect_hardware", return_value=mac16):
+                st = mgr.get_status()
+            self.assertTrue(st["auto_start_ready"])
+            self.assertEqual(st["auto_start_tier_id"], "")
+            self.assertEqual(st["auto_start_custom_filename"], old_9b)
+
+            # 2. New pref with explicit `filename` picks the exact prior model even when other GGUFs exist
+            old_glimmer = "LocalCPA-Muse-Glimmer-1.5-30B-v0.1-UD-Q4_K_XL.gguf"
+            (models_dir / "aaa-other.gguf").write_bytes(b"GGUF-OTHER")
+            (models_dir / old_glimmer).write_bytes(b"GGUF-GLIMMER")
+            mgr._write_pref(auto_start=True, tier_id="tier3_workstation_35b", custom_filename="", filename=old_glimmer)
+            with mock.patch("local_cpa.local_llm_runtime.detect_hardware", return_value=mac16):
+                st2 = mgr.get_status()
+            self.assertTrue(st2["auto_start_ready"])
+            self.assertEqual(st2["auto_start_tier_id"], "")
+            self.assertEqual(st2["auto_start_custom_filename"], old_glimmer)
+
+            # Booting that prior Muse-Glimmer GGUF via custom_filename preserves Muse-Glimmer reasoning flags
+            captured_args: list[tuple] = []
+            with mock.patch("local_cpa.local_llm_runtime.detect_hardware", return_value=mac16), \
+                 mock.patch.object(mgr, "_run_enable_worker", side_effect=lambda *a: captured_args.append(a)):
+                res = mgr.enable_async(custom_filename=old_glimmer, consent_download=False)
+                if mgr._worker is not None:
+                    mgr._worker.join(timeout=2)
+            self.assertTrue(res["ok"])
+            self.assertEqual(res["state"], "starting")
+            self.assertEqual(len(captured_args), 1)
+            chosen_spec = captured_args[0][0]
+            self.assertEqual(chosen_spec.reasoning_format, "deepseek")
+            self.assertEqual(chosen_spec.reasoning_budget, 640)
+            self.assertTrue(chosen_spec.reasoning_preserve)
+            self.assertEqual(chosen_spec.chat_template_kwargs, '{"reasoning_effort":"low"}')
+
+            # 3. User-requested stop disables auto_start while preserving saved tier/filename metadata
+            mgr.stop(user_requested=True)
+            saved = mgr._read_pref()
+            assert saved is not None
+            self.assertFalse(saved["auto_start"])
+            self.assertEqual(saved["filename"], old_glimmer)
+            with mock.patch("local_cpa.local_llm_runtime.detect_hardware", return_value=mac16):
+                self.assertFalse(mgr.get_status()["auto_start_ready"])
+
+    def test_managed_engine_update_detection_offline_safety_and_atomic_replace(self) -> None:
+        from local_cpa.local_llm_runtime import is_managed_engine_outdated
+
+        mac16 = HardwareProfile("darwin", "arm64", 16.0, 80.0, True, None, 0.0)
+        eng_spec = select_engine_artifact(mac16)
+        assert eng_spec is not None
+        bin_name = "llama-server.exe" if os.name == "nt" else "llama-server"
+
+        with tempfile.TemporaryDirectory() as td:
+            base = Path(td)
+            models_dir = base / "models"
+            llama_dir = base / "runtime" / "llama"
+            models_dir.mkdir(parents=True)
+            llama_dir.mkdir(parents=True)
+            fake_bin = llama_dir / bin_name
+            fake_bin.write_bytes(b"#!/bin/sh\necho old-engine\n")
+            if os.name != "nt":
+                os.chmod(fake_bin, 0o700)
+
+            # Without engine_receipt.json, manual binary is never flagged outdated
+            self.assertFalse(is_managed_engine_outdated(base, eng_spec, fake_bin))
+
+            # Matching receipt -> up to date
+            (llama_dir / "engine_receipt.json").write_text(
+                json.dumps({"engine_id": eng_spec.engine_id, "sha256": eng_spec.expected_sha256}),
+                encoding="utf-8",
+            )
+            self.assertFalse(is_managed_engine_outdated(base, eng_spec, fake_bin))
+
+            # Stale receipt -> flagged outdated
+            (llama_dir / "engine_receipt.json").write_text(
+                json.dumps({"engine_id": eng_spec.engine_id, "sha256": "0" * 64}),
+                encoding="utf-8",
+            )
+            self.assertTrue(is_managed_engine_outdated(base, eng_spec, fake_bin))
+
+            # External (non-managed) binary is never flagged outdated
+            ext_bin = base / "external" / bin_name
+            ext_bin.parent.mkdir(parents=True)
+            ext_bin.write_bytes(b"#!/bin/sh\necho ext\n")
+            self.assertFalse(is_managed_engine_outdated(base, eng_spec, ext_bin))
+
+            # Airplane-mode safety: restarting an already-downloaded model even with consent_download=True
+            # must NOT force an engine download when the user already has a working engine + model.
+            old_model = "existing-local.gguf"
+            (models_dir / old_model).write_bytes(b"GGUF-EXISTING")
+            mgr = LocalAIRuntimeManager(data_dir=base)
+            with mock.patch("local_cpa.local_llm_runtime.detect_hardware", return_value=mac16):
+                st = mgr.get_status()
+            self.assertTrue(st["engine_update_available"])
+
+            captured_existing: list[tuple] = []
+            with mock.patch("local_cpa.local_llm_runtime.detect_hardware", return_value=mac16), \
+                 mock.patch.object(mgr, "_run_enable_worker", side_effect=lambda *a: captured_existing.append(a)):
+                res_offline = mgr.enable_async(custom_filename=old_model, consent_download=True)
+                if mgr._worker is not None:
+                    mgr._worker.join(timeout=2)
+            self.assertEqual(res_offline["state"], "starting")
+            self.assertFalse(captured_existing[0][5])  # refresh_engine == False
+
+            # Opting into downloading a NEW model when engine is outdated sets refresh_engine=True
+            mgr.stop()
+            captured_new: list[tuple] = []
+            with mock.patch("local_cpa.local_llm_runtime.detect_hardware", return_value=mac16), \
+                 mock.patch.object(mgr, "_run_enable_worker", side_effect=lambda *a: captured_new.append(a)):
+                res_new = mgr.enable_async(tier_id="tier1_laptop_8b", consent_download=True)
+                if mgr._worker is not None:
+                    mgr._worker.join(timeout=2)
+            self.assertEqual(res_new["state"], "downloading")
+            self.assertTrue(captured_new[0][5])  # refresh_engine == True
+
+            # Verify `before_replace_cb` is NOT called on SHA-256 mismatch (old engine stays untouched),
+            # and IS called once before atomic swap when SHA-256 passes.
+            new_buf = io.BytesIO()
+            with tarfile.open(fileobj=new_buf, mode="w:gz") as tf:
+                bdata = b"#!/bin/sh\necho new-engine\n"
+                ti = tarfile.TarInfo(f"llama-new/{bin_name}")
+                ti.size = len(bdata)
+                ti.mode = 0o755
+                tf.addfile(ti, io.BytesIO(bdata))
+            new_bytes = new_buf.getvalue()
+            new_sha = hashlib.sha256(new_bytes).hexdigest()
+
+            class _EngHandler(http.server.BaseHTTPRequestHandler):
+                def log_message(self, *_: object) -> None:
+                    pass
+
+                def do_GET(self) -> None:
+                    self.send_response(200)
+                    self.send_header("Content-Length", str(len(new_bytes)))
+                    self.end_headers()
+                    self.wfile.write(new_bytes)
+
+            srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), _EngHandler)
+            th = threading.Thread(target=srv.serve_forever, daemon=True)
+            th.start()
+            try:
+                cb_calls: list[str] = []
+                bad_spec = EngineArtifactSpec(
+                    engine_id="macos_arm64_metal",
+                    display_name="Bad",
+                    url="https://github.com/ggml-org/llama.cpp/releases/download/b99999/bad.tar.gz",
+                    filename="bad.tar.gz",
+                    size_bytes=len(new_bytes),
+                    expected_sha256="f" * 64,
+                    archive_kind="tar.gz",
+                )
+                with self.assertRaises(ValueError):
+                    install_llama_engine_resumable(
+                        bad_spec,
+                        base / "runtime",
+                        consent_download=True,
+                        url_override=f"http://127.0.0.1:{srv.server_address[1]}/bad.tar.gz",
+                        before_replace_cb=lambda: cb_calls.append("stopped"),
+                    )
+                self.assertEqual(cb_calls, [])
+                self.assertIn(b"old-engine", fake_bin.read_bytes())
+
+                good_spec = EngineArtifactSpec(
+                    engine_id="macos_arm64_metal",
+                    display_name="Good",
+                    url="https://github.com/ggml-org/llama.cpp/releases/download/b99999/good.tar.gz",
+                    filename="good.tar.gz",
+                    size_bytes=len(new_bytes),
+                    expected_sha256=new_sha,
+                    archive_kind="tar.gz",
+                )
+                out_bin = install_llama_engine_resumable(
+                    good_spec,
+                    base / "runtime",
+                    consent_download=True,
+                    url_override=f"http://127.0.0.1:{srv.server_address[1]}/good.tar.gz",
+                    before_replace_cb=lambda: cb_calls.append("stopped"),
+                )
+                self.assertEqual(cb_calls, ["stopped"])
+                self.assertIn(b"new-engine", out_bin.read_bytes())
+                self.assertFalse(is_managed_engine_outdated(base, good_spec, out_bin))
+            finally:
+                srv.shutdown()
+                srv.server_close()
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

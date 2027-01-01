@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="en">
+<html lang="en" data-theme="dark">
 <head>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
@@ -9,8 +9,8 @@
 <link rel="stylesheet" href="/static/styles.css" />
 <script src="/static/app.js" defer></script>
 </head>
-<body>
-<header class="topbar">
+<body class="theme-dark">
+<header class="topbar" data-ai-state="connecting">
   <div class="topbar-left">
     <span class="brand">LocalCPA</span>
     <span class="subtitle">Small Business CPA Write-Up · GAAP · GASB · Tax</span>
@@ -24,16 +24,42 @@
   </div>
   <div class="topbar-pills">
     <span class="pill pill-ok" title="Offline · On This PC Only (IRC § 7216 Safe)">100% Offline</span>
-    <button type="button" class="pill pill-ai-cta pill-btn hidden" id="pill-ai-status" data-open-offline-ai="1" title="Manage Offline AI &amp; Voice Notes">Offline AI</button>
+    <button type="button" class="pill pill-warn pill-btn pill-ai-status pill-ai-connecting" id="pill-ai-status" data-open-offline-ai="1" data-ai-state="connecting" aria-live="polite" title="Checking for a local AI engine on this computer...">Local AI: Checking…</button>
     <span class="pill pill-neutral hidden" id="pill-chain-status">Firm View</span>
     <button type="button" class="btn-view-toggle btn-howto-cta" id="btn-open-howto" title="60-second LocalCPA walkthrough">How to Use</button>
     <button type="button" class="btn-view-toggle btn-setup-cta" id="btn-open-setup">Setup &amp; Connections</button>
+    <button type="button" class="btn-view-toggle btn-prefs-cta" id="btn-open-preferences" aria-label="Settings &amp; AI Preferences" title="Settings &amp; AI Preferences">
+      <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <line x1="4" y1="6" x2="20" y2="6"></line>
+        <circle cx="9" cy="6" r="2"></circle>
+        <line x1="4" y1="12" x2="20" y2="12"></line>
+        <circle cx="15" cy="12" r="2"></circle>
+        <line x1="4" y1="18" x2="20" y2="18"></line>
+        <circle cx="10" cy="18" r="2"></circle>
+      </svg>
+      <span>Settings</span>
+    </button>
+    <button type="button" class="btn topbar-theme-btn" id="btn-toggle-theme" aria-label="Switch to Light Mode" title="Switch to Light Mode">
+      <svg class="theme-icon theme-icon-sun" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <circle cx="12" cy="12" r="4"></circle>
+        <line x1="12" y1="2" x2="12" y2="4.5"></line>
+        <line x1="12" y1="19.5" x2="12" y2="22"></line>
+        <line x1="4.93" y1="4.93" x2="6.7" y2="6.7"></line>
+        <line x1="17.3" y1="17.3" x2="19.07" y2="19.07"></line>
+        <line x1="2" y1="12" x2="4.5" y2="12"></line>
+        <line x1="19.5" y1="12" x2="22" y2="12"></line>
+        <line x1="4.93" y1="19.07" x2="6.7" y2="17.3"></line>
+        <line x1="17.3" y1="6.7" x2="19.07" y2="4.93"></line>
+      </svg>
+      <svg class="theme-icon theme-icon-moon" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <path d="M21 12.79A9 9 0 1 1 11.21 3a7 7 0 0 0 9.79 9.79z"></path>
+      </svg>
+    </button>
     <details class="topbar-menu" id="topbar-menu">
       <summary class="btn topbar-menu-btn" aria-label="More options" title="More options">⋯</summary>
       <div class="topbar-menu-pop">
-        <button type="button" class="topbar-menu-item" id="btn-menu-howto" data-open-howto="1">How to Use</button>
-        <button type="button" class="topbar-menu-item" id="btn-toggle-theme">Dark Mode</button>
-        <button type="button" class="topbar-menu-item" id="btn-toggle-view-mode">Classic View</button>
+        <button type="button" class="topbar-menu-item" id="btn-toggle-view-mode">Advanced &amp; Audit Tools</button>
+        <button type="button" class="topbar-menu-item" id="btn-check-updates">Check for Updates</button>
         <button type="button" class="topbar-menu-item hidden" id="btn-stop-server">Stop LocalCPA</button>
       </div>
     </details>
@@ -94,29 +120,29 @@
       </div>
     </div>
     <div class="agent-progress" id="agent-progress-bar">
-      <div class="agent-step" id="ag-step-1">
+      <div class="agent-step agent-step-clickable" id="ag-step-1" role="button" tabindex="0" title="Open Add Files &amp; Uploaded Documents">
         <span class="agent-step-num">1</span>
         <div class="grow">
-          <div class="agent-step-title">Statements</div>
+          <div class="agent-step-title">Statements &amp; Docs</div>
           <div class="agent-step-sub" id="ag-step-1-sub">Drop CSV or PDF</div>
         </div>
         <button type="button" class="btn-pop-sec" id="ag-btn-toggle-import">+ Import</button>
       </div>
-      <div class="agent-step" id="ag-step-2">
+      <div class="agent-step agent-step-clickable" id="ag-step-2" role="button" tabindex="0" title="Expand or focus Decisions Needing Your Call">
         <span class="agent-step-num">2</span>
         <div>
           <div class="agent-step-title">CPA Decisions</div>
-          <div class="agent-step-sub" id="ag-step-2-sub">0 items left</div>
+          <div class="agent-step-sub" id="ag-step-2-sub">0 payees left</div>
         </div>
       </div>
-      <div class="agent-step" id="ag-step-3">
+      <div class="agent-step agent-step-clickable" id="ag-step-3" role="button" tabindex="0" title="Open Reconcile &amp; Period Locks">
         <span class="agent-step-num">3</span>
         <div>
           <div class="agent-step-title">Reconcile &amp; Lock</div>
           <div class="agent-step-sub" id="ag-step-3-sub">0 unreconciled</div>
         </div>
       </div>
-      <div class="agent-step" id="ag-step-4">
+      <div class="agent-step agent-step-clickable" id="ag-step-4" role="button" tabindex="0" title="Focus Live Reports &amp; Year-End Binder">
         <span class="agent-step-num">4</span>
         <div class="grow">
           <div class="agent-step-title">Year-End Binder</div>
@@ -126,21 +152,93 @@
       </div>
     </div>
 
-    <div class="agent-grid" id="agent-grid">
-      <!-- LEFT PANE: GUIDED CPA ASSISTANT FEED -->
-      <div class="agent-pane">
-        <div class="paper-card hidden" id="agent-import-card">
-          <div class="paper-card-head">
-            <h2>Import Bank or Card Statement</h2>
-            <div class="btn-row">
-              <span class="paper-pill ok" id="agent-tieout-pill">Exact $0.00 Tie-Out</span>
-              <button type="button" class="btn-pop-sec" id="ag-btn-close-import">Close</button>
-            </div>
-          </div>
-          <form id="agent-import-form" class="agent-import-grid">
+    <div class="paper-card client-setup-hero hidden" id="agent-client-setup-card">
+      <div class="client-brief-head">
+        <div class="client-brief-title-wrap">
+          <span class="client-brief-title">Step 0 · Client Context for <span id="ag-setup-client-name">This Client</span></span>
+          <span class="paper-pill warn">20 sec · 100% Offline</span>
+        </div>
+        <button type="button" class="btn-pop-sec" id="ag-btn-setup-skip">Skip for now</button>
+      </div>
+      <p class="hint mt-6 mb-10">A one-sentence note keeps Local AI from guessing blind on business vs. personal spending. Zero bytes ever leave this computer.</p>
+      <div class="client-setup-mix-row" id="ag-setup-mix-pills" role="radiogroup" aria-label="Account Reality">
+        <button type="button" class="decision-filter-btn active" data-setup-mix="business_only">Clean Business-Only</button>
+        <button type="button" class="decision-filter-btn" data-setup-mix="commingled">Commingled Personal + Business</button>
+        <button type="button" class="decision-filter-btn" data-setup-mix="personal">Personal / Household</button>
+      </div>
+      <div class="voice-draft-bar hidden mt-10" data-voice-bar="ag-setup-summary">
+        <button type="button" class="btn-pop-sec btn-voice-record" data-voice-target="ag-setup-summary">Ramble by Voice (Offline)</button>
+        <button type="button" class="btn-pop-sec btn-voice-upload" data-voice-target="ag-setup-summary">Upload Voice Note</button>
+        <span class="voice-live-pill hidden" data-voice-live="ag-setup-summary">
+          <strong data-voice-timer="ag-setup-summary">0:00 / 1:00</strong>
+          <progress class="voice-meter" max="100" value="0" data-voice-meter="ag-setup-summary"></progress>
+          <span data-voice-hear="ag-setup-summary">Listening...</span>
+        </span>
+      </div>
+      <div id="voice-review-ag-setup-summary" class="voice-review-box hidden" role="status" aria-live="polite"></div>
+      <textarea id="ag-setup-summary" class="mt-10" rows="3" maxlength="1000" placeholder="What should the agent know? e.g., W-2 day job plus side CPA/AI consulting; Chase &amp; USAA cards mix personal dining, groceries, and Amazon with occasional business software..."></textarea>
+      <div id="ag-setup-assumption-preview" class="ai-assumption-preview mt-10" role="status" aria-live="polite"></div>
+      <div id="ag-setup-status" class="banner hidden mt-10"></div>
+      <div class="btn-row mt-10">
+        <button type="button" class="btn-pop" id="ag-btn-setup-save">Auto-Configure &amp; Save Context</button>
+        <button type="button" class="link-btn" id="ag-btn-setup-voice-install">Enable offline voice mic (322 MB)</button>
+      </div>
+    </div>
+
+    <div class="paper-card client-brief-card" id="agent-brief-card">
+      <div class="client-brief-head">
+        <div class="client-brief-title-wrap">
+          <span class="client-brief-title">Client Write-Up Brief</span>
+          <span class="paper-pill info" id="ag-brief-meta-pill">Local AI</span>
+        </div>
+        <div class="btn-row">
+          <button type="button" class="btn-pop-sec" id="ag-btn-brief-generate">Generate Write-Up</button>
+          <button type="button" class="btn-pop-sec hidden" id="ag-btn-brief-edit">Edit</button>
+          <button type="button" class="btn-pop-sec hidden" id="ag-btn-brief-copy">Copy</button>
+          <button type="button" class="btn-pop-sec hidden" id="ag-btn-brief-toggle">Hide</button>
+        </div>
+      </div>
+      <div id="ag-brief-status" class="banner hidden mt-10"></div>
+      <div id="ag-brief-body" class="client-brief-body">
+        <span class="hint">Click <strong>Generate Write-Up</strong> to have your private local AI summarize this client&apos;s statements, tie-outs, uploaded documents, key flags, and next CPA steps.</span>
+      </div>
+      <div id="ag-brief-edit-wrap" class="client-brief-edit hidden mt-10">
+        <textarea id="ag-brief-textarea" rows="6" aria-label="Edit client write-up brief"></textarea>
+        <div class="btn-row mt-10">
+          <button type="button" class="btn-pop" id="ag-btn-brief-save">Save Notes</button>
+          <button type="button" class="btn-pop-sec" id="ag-btn-brief-cancel">Cancel</button>
+        </div>
+      </div>
+    </div>
+
+    <div class="paper-card drop-chute-card" id="agent-import-card">
+      <div class="paper-card-head">
+        <div class="chute-head-title">
+          <h2>Add Files Here</h2>
+          <span class="hint">Drop a whole folder of statements &amp; docs — we sort accounts and show exactly what loaded or failed.</span>
+        </div>
+        <div class="btn-row">
+          <span class="paper-pill info" id="agent-tieout-pill">Ready to Import</span>
+          <button type="button" class="btn-pop-sec" id="ag-btn-close-import">Hide</button>
+        </div>
+      </div>
+      <form id="agent-import-form" class="chute-form">
+        <div id="ag-dropzone" class="agent-dropzone drop-chute" tabindex="0" role="button" aria-label="Drop bank statements here">
+          <input id="ag-file-input" type="file" multiple accept=".csv,.pdf,text/csv,application/pdf" class="sr-only" />
+          <div class="privacy-trust-badge chute-trust-badge" role="note">100% On This Computer · Zero bytes uploaded · IRC § 7216-safe</div>
+          <svg class="chute-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12m0 0-5-5m5 5 5-5M4 19h16"/></svg>
+          <div class="chute-main-cta">Drop bank &amp; credit card statements (PDF or CSV) here</div>
+          <div class="chute-compact-label">Drop more bank or card statements (PDF/CSV) or click to add</div>
+          <div id="ag-file-label" class="chute-sub-label">Auto-sorts Checking &amp; Card statements · $0.00 tie-outs · Auto-files supporting tax, insurance &amp; mortgage PDFs</div>
+          <span class="btn-pop chute-choose-btn">Choose Files</span>
+        </div>
+
+        <details class="chute-options" id="ag-chute-options">
+          <summary>Account &amp; balance options (auto-detected by default)</summary>
+          <div class="agent-import-grid mt-10">
             <div class="span-2">
               <div class="ag-field-head">
-                <label for="ag-bank-account">Account</label>
+                <label for="ag-bank-account">Target Account</label>
                 <button type="button" class="btn-pop-sec" id="ag-btn-toggle-add-acct">+ Add Bank / Card</button>
               </div>
               <select id="ag-bank-account" required></select>
@@ -188,38 +286,66 @@
               </div>
             </div>
             <div>
-              <label for="ag-opening">Opening Balance ($ · optional)</label>
-              <input id="ag-opening" type="text" placeholder="Optional for quick CSV preview" />
+              <label for="ag-opening">Opening Balance ($ · optional, single file)</label>
+              <input id="ag-opening" type="text" placeholder="Auto-read from PDF statements" />
             </div>
             <div>
-              <label for="ag-closing">Closing Balance ($ · optional)</label>
-              <input id="ag-closing" type="text" placeholder="Optional for quick CSV preview" />
-            </div>
-            <div class="span-2">
-              <div id="ag-dropzone" class="agent-dropzone" tabindex="0" role="button" aria-label="Choose or drop a bank CSV or PDF statement">
-                <input id="ag-file-input" type="file" accept=".csv,.pdf,text/csv,application/pdf" class="sr-only" />
-                <span id="ag-file-label">Click or drop a Chase, BofA, Amex, Wells Fargo CSV or PDF</span>
-              </div>
-              <div class="privacy-trust-badge" role="note">100% On This Computer · Zero bytes uploaded · IRC § 7216-safe</div>
+              <label for="ag-closing">Closing Balance ($ · optional, single file)</label>
+              <input id="ag-closing" type="text" placeholder="Auto-read from PDF statements" />
             </div>
             <div class="span-2 btn-row">
-              <button type="submit" class="btn-pop" id="ag-btn-import">Import Statement</button>
+              <button type="submit" class="btn-pop" id="ag-btn-import">Import Selected Files</button>
+              <button type="button" class="link-btn" data-open-support="1">Statement didn't import cleanly?</button>
             </div>
-            <p class="span-2 hint ag-import-hint">Leave balances blank to preview transactions immediately, or enter statement opening &amp; closing balances to verify an exact $0.00 tie-out. <button type="button" class="link-btn" data-open-support="1">Bank CSV didn't import cleanly?</button></p>
-          </form>
-          <div id="ag-import-result" class="mt-10 hidden"></div>
-        </div>
+          </div>
+        </details>
+      </form>
+      <div id="ag-import-result" class="mt-10 hidden"></div>
+    </div>
 
+    <div class="agent-grid" id="agent-grid">
+      <!-- LEFT PANE: GUIDED CPA ASSISTANT FEED -->
+      <div class="agent-pane">
         <div class="paper-card" id="agent-decisions-card">
-          <div class="paper-card-head">
-            <h2>Decisions Needing Your Call</h2>
-            <div class="btn-row">
-              <span class="paper-pill warn" id="ag-needs-pill">0 left</span>
+          <div class="decisions-card-head">
+            <div class="decisions-title-row">
+              <div class="decisions-title-group">
+                <h2>Decisions Needing Your Call</h2>
+                <span class="paper-pill warn" id="ag-needs-pill">0 payees</span>
+                <span class="paper-pill ok hidden" id="ag-suggested-pill" title="Payee groups with a suggested category ready for your approval">0 suggested</span>
+              </div>
+              <button type="button" class="btn-expand-focus" id="ag-btn-expand-decisions" title="Expand Decisions to full screen width">
+                <svg class="expand-icon" viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <polyline points="15 3 21 3 21 9"></polyline>
+                  <polyline points="9 21 3 21 3 15"></polyline>
+                  <line x1="21" y1="3" x2="14" y2="10"></line>
+                  <line x1="3" y1="21" x2="10" y2="14"></line>
+                </svg>
+                <span id="ag-expand-label">Full Screen</span>
+              </button>
+            </div>
+            <div class="btn-row decisions-toolbar-row">
               <button type="button" class="btn-pop-sec" id="ag-btn-ai-classify" title="Turn on Private Offline AI in Setup &amp; Connections to use AI category suggestions">Suggest with Local AI</button>
-              <button type="button" class="btn-pop" id="ag-btn-post-ready" disabled title="Approve at least one decision card below before posting to the ledger">Post Ready (<span id="ag-ready-count">0</span>)</button>
+              <button type="button" class="btn-pop-sec" id="ag-btn-post-ready" disabled title="Approve at least one decision card below before posting to the ledger">Post Ready (<span id="ag-ready-count">0</span>&nbsp;txns)</button>
+              <button type="button" class="btn-pop-sec" id="ag-btn-client-context" title="Tell Local AI whether this account is Business-Only or Commingled Personal + Business">Client Context</button>
+              <button type="button" class="btn-pop-sec" id="ag-btn-compact-toggle" title="Switch between detailed cards and fast 1-row checklist table">Compact</button>
             </div>
           </div>
           <div id="ag-decision-banner" class="banner banner-ok hidden mb-10"></div>
+          <div id="ag-context-nudge" class="context-nudge-strip hidden" role="note">
+            <span id="ag-context-nudge-text"></span>
+            <button type="button" class="btn-pop-sec" id="ag-btn-context-nudge">Tell Local AI</button>
+          </div>
+          <div id="ag-decision-filters" class="decision-filter-bar hidden" role="tablist" aria-label="Filter decisions"></div>
+          <div id="ag-batch-bar" class="decision-batch-bar hidden" role="region" aria-label="Batch approve controls">
+            <span class="decision-batch-info" id="ag-batch-info">Select payees to approve together</span>
+            <div class="decision-batch-actions">
+              <button type="button" class="btn-pop-sec" id="ag-btn-select-high-conf">Select &ge;90% AI</button>
+              <button type="button" class="btn-pop-sec" id="ag-btn-select-all">Select Visible</button>
+              <button type="button" class="btn-pop-sec" id="ag-btn-select-none">Clear</button>
+              <button type="button" class="btn-pop" id="ag-btn-approve-selected" disabled>Approve Selected (0)</button>
+            </div>
+          </div>
           <div id="ag-decision-list" class="decision-list"></div>
         </div>
 
@@ -244,7 +370,7 @@
           <div class="banner banner-info hidden mb-10" id="voice-review-ag-ask-input"></div>
           <form id="agent-ask-form" class="agent-ask-row">
             <input id="ag-ask-input" type="text" placeholder="Ask about profit, 1099s, or flagged transactions..." />
-            <button type="submit" class="btn-pop" id="ag-ask-send">Ask</button>
+            <button type="submit" class="btn-pop-emerald" id="ag-ask-send">Ask</button>
           </form>
           <div class="agent-ask-chips">
             <button type="button" class="btn-pop-sec ag-chip" data-q="What is our Schedule C net profit and largest expense categories?">Schedule C profit?</button>
@@ -261,7 +387,7 @@
           </div>
           <p class="hint mb-10">Exports Schedule C / 1120-S / 1065 Lead Sheet, P&amp;L, Balance Sheet, 1099-NEC Worksheet, and a tamper-checked manifest — ready to key into Drake, UltraTax, or Lacerte.</p>
           <div class="btn-row">
-            <button type="button" class="btn-pop" id="ag-btn-build-packet">Build Year-End Binder (.zip)</button>
+            <button type="button" class="btn-pop-emerald" id="ag-btn-build-packet">Build Year-End Binder (.zip)</button>
             <button type="button" class="btn-pop-sec hidden" id="ag-btn-download-packet">Download .zip</button>
             <button type="button" class="btn-pop-sec" id="ag-btn-download-xlsx">Download Excel (.xlsx)</button>
           </div>
@@ -290,6 +416,7 @@
             <button type="button" class="report-tab-btn" data-ag-report="cash-flow">Cash Flow</button>
             <button type="button" class="report-tab-btn" data-ag-report="trial-balance">Trial Balance</button>
             <button type="button" class="report-tab-btn" data-ag-report="1099">1099-NEC &amp; W-9s</button>
+            <button type="button" class="report-tab-btn" data-ag-report="documents" id="ag-tab-documents">Documents (<span id="ag-docs-count">0</span>)</button>
           </div>
           <div id="ag-report-canvas" class="agent-report-canvas"></div>
         </div>
@@ -298,14 +425,15 @@
   </div>
 </section>
 
-<nav class="primary-nav hidden" id="classic-nav" aria-label="Workbench Sections">
-  <button type="button" class="nav-btn active" data-tab="firm">1. Firm / Home</button>
-  <button type="button" class="nav-btn" data-tab="review">2. Statements &amp; Review</button>
-  <button type="button" class="nav-btn" data-tab="reconcile">3. Reconcile</button>
-  <button type="button" class="nav-btn" data-tab="reports">4. Workpapers &amp; Reports</button>
-  <button type="button" class="nav-btn" data-tab="tax">5. 1099s &amp; Tax Planner</button>
-  <button type="button" class="nav-btn" data-tab="ask">6. Ask (Read-Only)</button>
-  <button type="button" class="nav-btn" data-tab="advanced">7. Institutional / Advanced</button>
+<nav class="primary-nav hidden" id="classic-nav" aria-label="Advanced and Audit Tools">
+  <button type="button" class="nav-btn nav-btn-back" id="btn-back-to-workspace">&larr; Back to Workspace</button>
+  <button type="button" class="nav-btn hidden" data-tab="firm">1. Firm / Home</button>
+  <button type="button" class="nav-btn hidden" data-tab="review">2. Statements &amp; Review</button>
+  <button type="button" class="nav-btn active" data-tab="reconcile">Reconcile &amp; Lock</button>
+  <button type="button" class="nav-btn hidden" data-tab="reports">4. Workpapers &amp; Reports</button>
+  <button type="button" class="nav-btn" data-tab="tax">1099s &amp; Tax Planner</button>
+  <button type="button" class="nav-btn hidden" data-tab="ask">6. Ask (Read-Only)</button>
+  <button type="button" class="nav-btn" data-tab="advanced">Institutional / Audit &amp; Ledger</button>
 </nav>
 
 <main class="workbench hidden" id="classic-main">
@@ -491,8 +619,8 @@
             </div>
             <div class="span-2">
               <div id="csv-dropzone" class="dropzone" tabindex="0">
-                <input id="csv-file-input" type="file" accept=".csv,.pdf,text/csv,application/pdf" class="sr-only" />
-                <span id="csv-file-label">Drop statement CSV or digital PDF here or click to browse (max 25 MB)</span>
+                <input id="csv-file-input" type="file" multiple accept=".csv,.pdf,text/csv,application/pdf" class="sr-only" />
+                <span id="csv-file-label">Drop one or more statement CSVs or digital PDFs here or click to browse (max 25 MB each)</span>
               </div>
               <div class="privacy-trust-badge" role="note">100% On This Computer · Zero bytes uploaded · IRC § 7216-safe</div>
             </div>
@@ -578,6 +706,19 @@
         </div>
       </div>
 
+      <div class="card mb-16" id="classic-documents-card">
+        <div class="card-head">
+          <div>
+            <h2>Documents Vault (<span id="classic-docs-count">0</span>)</h2>
+            <p class="hint">All uploaded statements, receipts, and supporting docs (Insurance, Mortgage, CD, 401(k), Brokerage, Tax Forms) stored locally with <code>0600</code> permissions and editable tags.</p>
+          </div>
+          <div class="btn-row">
+            <button type="button" class="btn btn-sec" id="btn-refresh-documents">Refresh Documents</button>
+          </div>
+        </div>
+        <div id="classic-documents-vault"></div>
+      </div>
+
       <div class="card">
         <div class="card-head">
           <div>
@@ -607,8 +748,8 @@
           </div>
           <div class="span-2">
             <div id="receipt-dropzone" class="dropzone" tabindex="0">
-              <input id="receipt-file-input" type="file" accept=".pdf,.png,.jpg,.jpeg,application/pdf,image/png,image/jpeg" class="sr-only" />
-              <span id="receipt-file-label">Drop receipt (PDF / PNG / JPG) here or click to browse (max 25 MB)</span>
+              <input id="receipt-file-input" type="file" multiple accept=".pdf,.png,.jpg,.jpeg,application/pdf,image/png,image/jpeg" class="sr-only" />
+              <span id="receipt-file-label">Drop one or more receipts (PDF / PNG / JPG) here or click to browse (max 25 MB each)</span>
             </div>
             <div class="privacy-trust-badge" role="note">100% On This Computer · Zero bytes uploaded · IRC § 7216-safe</div>
           </div>
@@ -1048,7 +1189,7 @@
 
 <!-- MODAL: NEW CLIENT -->
 <div id="modal-new-client" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="modal-new-client-title">
-  <div class="modal-card">
+  <div class="modal-card modal-new-client-card">
     <div class="card-head">
       <h2 id="modal-new-client-title">New Client Workspace</h2>
       <button type="button" class="btn-close" data-close-modal="modal-new-client" aria-label="Close">×</button>
@@ -1072,31 +1213,65 @@
           <option value="schedule-e-rental">Schedule E — Rental Real Estate</option>
         </select>
       </div>
-      <div>
-        <label for="nc-status">Owner Filing Status</label>
-        <select id="nc-status">
-          <option value="single">Single</option>
-          <option value="mfj">Married Filing Jointly</option>
-          <option value="mfs">Married Filing Separately</option>
-          <option value="hoh">Head of Household</option>
-        </select>
+      <div class="span-2">
+        <label for="nc-business-summary">What should the agent know? Don&apos;t be shy &mdash; it&apos;s 100% offline, after all.</label>
+        <span class="hint pref-sub mb-6">Helps Local AI separate true business expenses from personal spending without guessing literally from the client name.</span>
+        <div class="voice-draft-bar hidden mb-6" data-voice-bar="nc-business-summary">
+          <button type="button" class="btn-pop-sec btn-voice-record" data-voice-target="nc-business-summary">Ramble by Voice</button>
+          <button type="button" class="btn-pop-sec btn-voice-upload" data-voice-target="nc-business-summary">Upload Voice Note</button>
+          <span class="voice-live-pill hidden" data-voice-live="nc-business-summary">
+            <strong data-voice-timer="nc-business-summary">0:00 / 1:00</strong>
+            <progress class="voice-meter" max="100" value="0" data-voice-meter="nc-business-summary"></progress>
+            <span data-voice-hear="nc-business-summary">Listening...</span>
+          </span>
+        </div>
+        <div id="voice-review-nc-business-summary" class="voice-review-box hidden" role="status" aria-live="polite"></div>
+        <textarea id="nc-business-summary" rows="3" maxlength="1000" placeholder="e.g., W-2 day job plus side CPA/AI consulting from a home office; Chase card is mostly personal dining/Amazon with occasional software &amp; hardware for the business."></textarea>
+        <div class="btn-row mt-6">
+          <button type="button" class="btn-pop-sec" id="btn-nc-parse-ramble" title="Let Local AI read your ramble and flip Account Reality, Industry, and clean summary automatically">Auto-Flip Settings from Note</button>
+        </div>
       </div>
-      <div>
-        <label for="nc-industry">Industry / Activity (optional)</label>
-        <input id="nc-industry" type="text" placeholder="Residential Plumbing Contractor" />
+      <div class="span-2">
+        <div id="nc-ai-assumption-preview" class="ai-assumption-preview" role="status" aria-live="polite"></div>
       </div>
-      <div>
-        <label for="nc-ein">EIN Last 4 (optional)</label>
-        <input id="nc-ein" type="text" maxlength="4" placeholder="1234" />
-      </div>
-      <div>
-        <label for="nc-slug">Folder ID (auto-filled)</label>
-        <input id="nc-slug" type="text" required placeholder="acme-plumbing-llc-2026" />
-      </div>
+      <details class="more-fields span-2" id="nc-more-fields">
+        <summary>Optional tax &amp; account defaults</summary>
+        <div class="form-grid mt-10">
+          <div>
+            <label for="nc-account-mix">Account Reality</label>
+            <select id="nc-account-mix">
+              <option value="business_only">Clean Business-Only Account</option>
+              <option value="commingled">Commingled Personal + Business Account</option>
+              <option value="personal">Personal / Household Review</option>
+            </select>
+          </div>
+          <div>
+            <label for="nc-industry">Industry / Activity (optional)</label>
+            <input id="nc-industry" type="text" placeholder="e.g., CPA &amp; Software Consulting, Plumbing" />
+          </div>
+          <div>
+            <label for="nc-status">Owner Filing Status</label>
+            <select id="nc-status">
+              <option value="single">Single</option>
+              <option value="mfj">Married Filing Jointly</option>
+              <option value="mfs">Married Filing Separately</option>
+              <option value="hoh">Head of Household</option>
+            </select>
+          </div>
+          <div>
+            <label for="nc-ein">EIN Last 4 (optional)</label>
+            <input id="nc-ein" type="text" maxlength="4" placeholder="1234" />
+          </div>
+          <div class="span-2">
+            <label for="nc-slug">Folder ID (auto-filled)</label>
+            <input id="nc-slug" type="text" placeholder="acme-plumbing-llc-2026" />
+          </div>
+        </div>
+      </details>
       <div class="span-2">
         <div id="nc-error" class="banner banner-err hidden"></div>
       </div>
-      <div class="span-2 btn-row">
+      <div class="span-2 btn-row modal-footer-row">
         <button type="submit" class="btn btn-primary">Create Workspace</button>
         <button type="button" class="btn btn-sec" data-close-modal="modal-new-client">Cancel</button>
       </div>
@@ -1250,6 +1425,38 @@
 
     <!-- PANE 1: TRULY LOCAL (PLAIN-ENGLISH 1-CLICK SETUP) -->
     <div id="setup-pane-local">
+      <div class="card setup-active-card hidden mb-10" id="setup-active-connection-card">
+        <div class="setup-active-head">
+          <div class="setup-active-title-wrap">
+            <span class="pill pill-ok pill-live pill-ai-online" id="setup-active-badge">Local AI: Online</span>
+            <h3 id="setup-active-model-title">Connected</h3>
+          </div>
+          <div class="btn-row">
+            <button type="button" class="btn btn-sec" id="btn-setup-recheck-ai">Re-check</button>
+            <button type="button" class="btn btn-sec" id="btn-setup-toggle-installer">Change / Install Model</button>
+          </div>
+        </div>
+        <div class="setup-active-grid mt-10">
+          <div class="setup-active-kv">
+            <span class="setup-active-k">Active Model ID</span>
+            <code class="setup-active-v" id="setup-active-model-id">—</code>
+          </div>
+          <div class="setup-active-kv">
+            <span class="setup-active-k">Local Server</span>
+            <code class="setup-active-v" id="setup-active-endpoint">—</code>
+          </div>
+          <div class="setup-active-kv">
+            <span class="setup-active-k">Privacy &amp; Transport</span>
+            <span class="setup-active-v" id="setup-active-privacy">100% Local Loopback (127.0.0.1) · Zero cloud uploads</span>
+          </div>
+          <div class="setup-active-kv">
+            <span class="setup-active-k">Active Features</span>
+            <span class="setup-active-v" id="setup-active-features">Payee Suggestions · Read-Only Ask · Vision PDF/Receipt OCR</span>
+          </div>
+        </div>
+        <div id="setup-active-all-endpoints" class="hint mt-10 hidden"></div>
+      </div>
+
       <div class="card setup-card-primary mb-10" id="setup-offline-ai-card">
         <div class="setup-scan-box mb-12" id="setup-machine-scan-box">
           <div class="setup-scan-label">Your Computer</div>
@@ -1293,6 +1500,24 @@
         <div id="setup-voice-status" class="mt-10 hidden"></div>
 
         <input type="file" id="voice-hidden-file-input" class="hidden" accept=".wav,.mp3,.m4a,.aac,.ogg,audio/*" />
+
+        <details id="setup-lan-details" class="mt-14">
+          <summary>Connect to an Office LAN GPU Server (Another PC on Your Network)</summary>
+          <div class="setup-addon-box mt-10">
+            <p class="hint mb-10">Share one desktop GPU (RTX 4090 / RTX PRO 4500 / Mac Studio running <code>llama-server</code> or Ollama) across firm laptops on your private office network. Only RFC-1918 LAN IPs (<code>192.168.x.x</code>, <code>10.x.x.x</code>, <code>172.16-31.x.x</code>) are allowed — public cloud IPs stay hard-blocked.</p>
+            <div class="pref-grid">
+              <div class="pref-field pref-span-2">
+                <label for="setup-lan-url"><strong>Office LAN Server URL</strong></label>
+                <input type="text" id="setup-lan-url" placeholder="http://192.168.1.50:18090/v1" />
+              </div>
+            </div>
+            <div class="btn-row mt-10">
+              <button type="button" class="btn btn-primary" id="btn-setup-lan-connect">Test &amp; Connect LAN Server</button>
+              <button type="button" class="btn btn-sec hidden" id="btn-setup-lan-disconnect">Disconnect LAN</button>
+            </div>
+            <div id="setup-lan-status" class="banner hidden mt-10"></div>
+          </div>
+        </details>
 
         <details id="setup-voice-details" class="mt-14">
           <summary>Customize models manually or already use Ollama?</summary>
@@ -1444,7 +1669,7 @@ Once connected, confirm you see LocalCPA tools (like smb_list_workspaces) and te
           <span class="howto-step-badge">Step 4</span>
           <h3 class="howto-step-title">Export Tax Workpapers &amp; CPA Binder</h3>
         </div>
-        <p class="howto-step-desc">Generate Schedule C Lead Sheets, <code>1099-NEC</code> prep worksheets ($600 TY25 / $2,000 TY26), <code>1040-ES</code> planning worksheets, and a hash-verified year-end CPA <code>.zip</code> binder. Switch to <strong>Classic View</strong> anytime in the <code>⋯</code> menu for full GAAP/GASB/Single Audit &amp; ledger tables.</p>
+        <p class="howto-step-desc">Generate Schedule C Lead Sheets, <code>1099-NEC</code> prep worksheets ($600 TY25 / $2,000 TY26), <code>1040-ES</code> planning worksheets, and a hash-verified year-end CPA <code>.zip</code> binder. Open <strong>Advanced &amp; Audit Tools</strong> anytime in the <code>⋯</code> menu for Reconcile Locks, 1040-ES planning, and full GAAP/GASB/Single Audit tables.</p>
       </article>
     </div>
 
@@ -1452,6 +1677,140 @@ Once connected, confirm you see LocalCPA tools (like smb_list_workspaces) and te
       <button type="button" class="btn btn-primary" id="btn-howto-seed-demo">Try It on Apex Plumbing Demo</button>
       <button type="button" class="btn btn-sec" id="btn-howto-open-setup">Open Setup &amp; Connections</button>
       <button type="button" class="btn btn-sec howto-close-btn" data-close-modal="howto-modal">Close</button>
+    </div>
+  </div>
+</div>
+
+<!-- MODAL: PREFERENCES & CLIENT CONTEXT -->
+<div id="modal-preferences" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="pref-modal-title">
+  <div class="modal-card modal-wide">
+    <div class="card-head">
+      <h2 id="pref-modal-title">Preferences &amp; AI Behavior</h2>
+      <button type="button" class="btn-close" data-close-modal="modal-preferences" aria-label="Close">×</button>
+    </div>
+    <p class="hint mb-12">Saved locally on this computer (<code>~/.local-cpa/preferences.json</code>). Local AI still never auto-posts without your explicit approval.</p>
+
+    <div id="pref-status-banner" class="banner hidden mb-10"></div>
+
+    <div class="pref-section">
+      <h3>Local AI Behavior (All Clients)</h3>
+      <div class="pref-grid">
+        <label class="pref-toggle-row" for="pref-auto-classify">
+          <input type="checkbox" id="pref-auto-classify" />
+          <span>
+            <strong>Auto-classify right after upload</strong>
+            <span class="hint pref-sub">Automatically run Local AI on uncovered payees as soon as a file batch finishes importing (when Local AI is online).</span>
+          </span>
+        </label>
+
+        <div class="pref-field">
+          <label for="pref-speed-mode"><strong>Speed &amp; Accuracy Mode</strong></label>
+          <select id="pref-speed-mode">
+            <option value="auto">Auto: Fast routine &rarr; Flagship 30B on hard/UNSURE cases (Recommended)</option>
+            <option value="fast">Fast (4B / 9B — quickest pass)</option>
+            <option value="accurate">Flagship Accurate (30B / largest local model)</option>
+          </select>
+          <span class="hint pref-sub">Uses fast + flagship models together when 2 local models are running, or your active local model when 1 server is running.</span>
+        </div>
+
+        <div class="pref-field">
+          <label for="pref-strictness"><strong>Classification Strictness</strong></label>
+          <select id="pref-strictness">
+            <option value="conservative">Conservative — more UNSURE when business purpose isn&apos;t obvious</option>
+            <option value="balanced">Balanced — default CPA write-up judgment</option>
+            <option value="assertive">Assertive — pre-fill best guess (still requires your approval)</option>
+          </select>
+        </div>
+
+        <label class="pref-toggle-row" for="pref-upload-sound">
+          <input type="checkbox" id="pref-upload-sound" />
+          <span>
+            <strong>Upload chime sound</strong>
+            <span class="hint pref-sub">Play subtle green-check chimes as files finish loading.</span>
+          </span>
+        </label>
+
+        <div class="pref-field">
+          <label for="pref-preparer"><strong>Default Preparer / Reviewer Name</strong></label>
+          <input type="text" id="pref-preparer" maxlength="64" placeholder="cpa" />
+        </div>
+
+        <div class="pref-field">
+          <label for="pref-text-size"><strong>Text Size (Readability)</strong></label>
+          <select id="pref-text-size">
+            <option value="normal">Comfortable (Default)</option>
+            <option value="large">Large (+10%)</option>
+            <option value="xlarge">Extra Large (+20%)</option>
+          </select>
+        </div>
+      </div>
+    </div>
+
+    <div class="pref-section mt-14" id="pref-client-context-section">
+      <h3>Active Client Context (<span id="pref-ctx-client-name">Client</span>)</h3>
+      <p class="hint mb-10">Injected into Local AI prompts so it stops guessing blind on business vs. personal transactions.</p>
+      <div class="pref-grid">
+        <div class="pref-field">
+          <label for="ctx-account-mix"><strong>Account Reality</strong></label>
+          <select id="ctx-account-mix">
+            <option value="business_only">Clean Business-Only Account</option>
+            <option value="commingled">Commingled Personal + Business Account</option>
+            <option value="personal">Personal / Household Review</option>
+          </select>
+        </div>
+        <div class="pref-field">
+          <label for="ctx-industry"><strong>Industry</strong></label>
+          <input type="text" id="ctx-industry" maxlength="120" placeholder="e.g., CPA Practice &amp; Software Consulting" />
+        </div>
+        <div class="pref-field pref-span-2">
+          <label for="ctx-business-summary"><strong>What should the agent know? Don&apos;t be shy &mdash; it&apos;s 100% offline, after all.</strong></label>
+          <span class="hint pref-sub">Why this helps: Local AI uses this on every payee suggestion and client write-up to separate true business expenses from personal Owner Draws and avoid taking client names literally (like mistaking &ldquo;dogfood&rdquo; for a pet-food store). Even if you ramble &ldquo;this client is a mess&rdquo;, Local AI will flip the switches cleanly for you.</span>
+          <div class="voice-draft-bar hidden mt-6" data-voice-bar="ctx-business-summary">
+            <button type="button" class="btn-pop-sec btn-voice-record" data-voice-target="ctx-business-summary">Ramble by Voice (Offline)</button>
+            <button type="button" class="btn-pop-sec btn-voice-upload" data-voice-target="ctx-business-summary">Upload Voice Note</button>
+            <span class="voice-live-pill hidden" data-voice-live="ctx-business-summary">
+              <strong data-voice-timer="ctx-business-summary">0:00 / 1:00</strong>
+              <progress class="voice-meter" max="100" value="0" data-voice-meter="ctx-business-summary"></progress>
+              <span data-voice-hear="ctx-business-summary">Listening...</span>
+            </span>
+          </div>
+          <div id="voice-review-ctx-business-summary" class="voice-review-box hidden" role="status" aria-live="polite"></div>
+          <textarea id="ctx-business-summary" rows="4" maxlength="1000" placeholder="e.g., This client is a mess — W-2 day job plus side CPA/AI consulting, mixes personal dining, groceries, and home/auto insurance on these cards, never keeps Amazon receipts..."></textarea>
+          <div class="btn-row mt-6">
+            <button type="button" class="btn-pop-sec" id="btn-ctx-parse-ramble" title="Distill your voice or text ramble into Account Reality, Strictness, Industry, and a clean CPA summary">Auto-Flip Settings from Note</button>
+            <button type="button" class="link-btn" id="btn-ctx-enable-voice">Want offline voice mic? Enable in Setup</button>
+          </div>
+        </div>
+        <div class="pref-field pref-span-2">
+          <div id="ctx-ai-assumption-preview" class="ai-assumption-preview" role="status" aria-live="polite"></div>
+        </div>
+      </div>
+      <details class="mt-14" id="pref-danger-zone">
+        <summary class="hint">Delete Client Workspace</summary>
+        <div class="mt-10">
+          <p class="hint mb-10">Permanently removes this client&apos;s local books, uploaded statements, and documents from <code>~/.local-cpa/books/</code>. Type <code id="pref-delete-slug-hint">client-slug</code> to confirm:</p>
+          <div class="btn-row">
+            <input type="text" id="pref-delete-confirm-slug" placeholder="Type client slug to confirm" aria-label="Confirm client slug to delete" />
+            <button type="button" class="btn-danger-sec" id="btn-delete-client">Delete Client</button>
+          </div>
+        </div>
+      </details>
+    </div>
+
+    <div class="pref-section mt-14" id="pref-updates-section">
+      <div class="pref-updates-row">
+        <div>
+          <h3>Software Updates (Opt-In)</h3>
+          <span class="hint pref-sub">Installed version: <strong id="pref-app-version">LocalCPA</strong> &middot; Never checks automatically on startup.</span>
+        </div>
+        <button type="button" class="btn-pop-sec" id="btn-pref-check-updates">Check for Updates</button>
+      </div>
+      <div id="pref-update-status" class="banner hidden mt-10" role="status" aria-live="polite"></div>
+    </div>
+
+    <div class="btn-row mt-14">
+      <button type="button" class="btn-pop" id="btn-save-preferences">Save Preferences</button>
+      <button type="button" class="btn-pop-sec" data-close-modal="modal-preferences">Close</button>
     </div>
   </div>
 </div>

@@ -264,6 +264,16 @@ def _resolve_columns(
             has_split = False
 
     if not date_col or (not amt_col and not has_split):
+        joined_hdr = " ".join(h_low)
+        if (
+            "balances for account" in joined_hdr
+            or "account value" in joined_hdr
+            or ("market value" in joined_hdr and "cash" in joined_hdr)
+        ):
+            raise ValueError(
+                "Detected Account Balance Snapshot CSV (not a transaction history export). "
+                "Export a Transactions / Activity CSV from your bank or brokerage instead."
+            )
         raise ValueError(
             f"Could not detect required CSV columns (Date + Amount or Debit/Credit). Found headers: {headers}"
         )
@@ -742,6 +752,21 @@ def apply_waterfall_suggestions(
         now = _utc_now_iso()
         ws_template = _detect_workspace_template(con)
         de_minimis_threshold_cents = _resolve_workspace_de_minimis_threshold_cents(con)
+        account_mix = "business_only"
+        try:
+            mix_row = con.execute(
+                "SELECT value FROM ext_meta WHERE key = 'account_mix' LIMIT 1"
+            ).fetchone()
+            if mix_row and mix_row["value"]:
+                account_mix = str(mix_row["value"]).strip().lower()
+        except Exception:
+            account_mix = "business_only"
+        # On commingled/personal accounts, only auto-suggest unambiguous B2B/dev/cloud/
+        # professional merchant-pack categories; let Local AI + Client Context judge
+        # mixed-use dining, groceries, utilities, auto, hardware, rideshare, and telecom.
+        _COMMINGLED_SAFE_MP_SCHED_C = frozenset(
+            {"6080", "6100", "6110", "6170", "6271", "6272", "6273", "6274"}
+        )
         counts: Dict[str, int] = {
             "processed": 0,
             "auto_approved": 0,
@@ -904,7 +929,11 @@ def apply_waterfall_suggestions(
                         valid_accounts=valid_accounts,
                     )
                     mp_code = mp["account_code"] if mp is not None else None
-                    if mp is not None and mp_code is not None:
+                    mp_sched_c = str(mp.get("sched_c_account_code") or mp_code or "") if mp is not None else ""
+                    mp_allowed = True
+                    if account_mix in ("commingled", "personal") and mp_sched_c not in _COMMINGLED_SAFE_MP_SCHED_C:
+                        mp_allowed = False
+                    if mp is not None and mp_code is not None and mp_allowed:
                         target_acct = mp_code
                         source = "merchant_pack"
                         confidence = 0.85
@@ -1442,6 +1471,32 @@ def _ingest_parsed_statement_rows(
             ),
         )
         batch_id = int(cur.lastrowid)
+
+        from .doc_vault import (
+            DOC_KIND_LABELS,
+            build_statement_display_title,
+            record_document_meta_on_con,
+        )
+
+        stmt_doc_kind = "credit_card" if kind == "credit_card" else "bank_statement"
+        stmt_auto_tags = ["credit-card"] if kind == "credit_card" else ["bank-statement"]
+        stmt_display_title = build_statement_display_title(
+            institution=str(bank_acct.get("institution") or ""),
+            kind=kind,
+            last4=str(bank_acct.get("last4") or ""),
+            period_start=eff_period_start,
+            period_end=eff_period_end,
+            filename=filename,
+        )
+        record_document_meta_on_con(
+            con,
+            int(doc["id"]),
+            doc_kind=stmt_doc_kind,
+            doc_label=DOC_KIND_LABELS[stmt_doc_kind],
+            display_title=stmt_display_title,
+            auto_tags=stmt_auto_tags,
+            now=now,
+        )
 
         rows_inserted = 0
         cross_batch_duplicates_skipped = 0

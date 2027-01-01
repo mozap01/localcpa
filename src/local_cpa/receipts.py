@@ -302,6 +302,27 @@ def attach_receipt(
             eff_vendor = clean_vendor
             eff_note = clean_note
 
+            from .doc_vault import (
+                DOC_KIND_LABELS,
+                build_receipt_display_title,
+                record_document_meta_on_con,
+            )
+
+            record_document_meta_on_con(
+                con,
+                source_doc_id,
+                doc_kind="receipt",
+                doc_label=DOC_KIND_LABELS["receipt"],
+                display_title=build_receipt_display_title(
+                    vendor_hint=clean_vendor,
+                    receipt_date=clean_date,
+                    filename=str(doc.get("filename") or ""),
+                ),
+                auto_tags=["receipt"],
+                note=clean_note,
+                now=now,
+            )
+
         entry_link_id: Optional[int] = None
         if eff_entry_id is not None:
             entry_link_id = _ensure_receipt_entry_link(

@@ -520,6 +520,448 @@ class TestV04M1PdfIntake(unittest.TestCase):
         self.assertEqual(res_ok["extracted_account_holder"], "Acme Plumbing Services LLC")
         self.assertTrue(res_ok["reconciled_tie_out"])
 
+    def test_real_world_card_subdollar_rewards_section_reset_and_credit_union_pdf(self) -> None:
+        # 1. Chase-style credit card PDF: sub-dollar ".95"/".19", singular PURCHASE,
+        #    explicit negative payment, AND trailing SHOP WITH POINTS ACTIVITY rewards section
+        chase_cc_pages = [
+            _FakePdfPage(
+                text=(
+                    "www.chase.com/cardhelp\n"
+                    "Statement Period: 11/13/2026 - 12/12/2026\n"
+                    "Previous Balance $100.00\n"
+                    "New Balance $51.14\n"
+                    "Minimum Payment Due $35.00\n"
+                    "Credit Access Line $10,000\n"
+                    "Available Credit $9,948\n"
+                )
+            ),
+            _FakePdfPage(
+                text=(
+                    "ACCOUNT ACTIVITY\n"
+                    "PAYMENTS AND OTHER CREDITS\n"
+                    "11/20 AUTOMATIC PAYMENT - THANK YOU -100.00\n"
+                    "PURCHASE\n"
+                    "11/25 OFFICE SUPPLIES INC 50.00\n"
+                    "12/01 CLOUD STORAGE FEE .95\n"
+                    "12/02 TINY METERED API .19\n"
+                    "INTEREST CHARGES\n"
+                    "Your Annual Percentage Rate (APR)\n"
+                    "SHOP WITH POINTS ACTIVITY\n"
+                    "PURCHASES AND REDEMPTIONS\n"
+                    "12/03 REWARD POINT REDEMPTION 5.00 500\n"
+                    "RETURNS AND OTHER CREDITS\n"
+                    "12/04 REWARD POINT CREDIT -.41 41\n"
+                )
+            ),
+        ]
+        # Blocked when dropped on a Checking account
+        with _mock_pdfplumber(chase_cc_pages):
+            with self.assertRaises(ValueError) as ctx_kind:
+                import_bank_pdf(
+                    "pdf-client",
+                    self.chk["id"],
+                    b"%PDF-1.7\n%chase-cc-on-chk",
+                    filename="chase_card.pdf",
+                    data_dir=self.data_dir,
+                )
+        self.assertIn("Credit Card statement", str(ctx_kind.exception))
+
+        # Exact $0.00 tie-out when imported on a Credit Card account (rewards lines ignored!)
+        with _mock_pdfplumber(chase_cc_pages):
+            res_cc = import_bank_pdf(
+                "pdf-client",
+                self.card["id"],
+                b"%PDF-1.7\n%chase-cc-ok",
+                filename="chase_card_dec.pdf",
+                data_dir=self.data_dir,
+            )
+        self.assertTrue(res_cc["reconciled_tie_out"])
+        self.assertEqual(res_cc["variance_cents"], 0)
+        self.assertEqual(res_cc["rows_inserted"], 4)
+
+        # 2. USAA-style card PDF: Total Payments And Credits resets section before Transactions,
+        #    and $0.00 interest lines are skipped
+        usaa_cc_page = _FakePdfPage(
+            text=(
+                "USAA Credit Card Payments\n"
+                "Statement Closing Date 11/28/26\n"
+                "Previous Balance $0.00\n"
+                "New Balance $250.00\n"
+                "Minimum Payment Due $25.00\n"
+                "Credit Limit $5,000.00\n"
+                "Available Credit $4,750.00\n"
+                "Payments and Credits\n"
+                "Total Payments And Credits For This Period $0.00\n"
+                "Transactions\n"
+                "11/20 ACME EQUIPMENT SUPPLY $250.00\n"
+                "Interest Charged\n"
+                "11/28 Interest Charged on Purchases $0.00\n"
+            )
+        )
+        with _mock_pdfplumber([usaa_cc_page]):
+            res_usaa = import_bank_pdf(
+                "pdf-client",
+                self.card["id"],
+                b"%PDF-1.7\n%usaa-cc-ok",
+                filename="usaa_card_nov.pdf",
+                data_dir=self.data_dir,
+            )
+        self.assertTrue(res_usaa["reconciled_tie_out"])
+        self.assertEqual(res_usaa["variance_cents"], 0)
+        self.assertEqual(res_usaa["rows_inserted"], 1)
+
+        # 3. Credit Union (Symitar-style) amount-first + trailing minus rows
+        cu_page = _FakePdfPage(
+            text=(
+                "Statement of Account\n"
+                "Statement For 11/01/2026 - 11/30/2026\n"
+                "Advantage Checking ID 0017\n"
+                "11/02 150.25- 849.75 Withdrawal ACH UTILITY CO\n"
+                "11/05 1,000.00 1,849.75 Deposit ACH CLIENT WIRE\n"
+            )
+        )
+        with _mock_pdfplumber([cu_page]):
+            parsed_cu = parse_bank_statement_pdf(
+                b"%PDF-1.7\n%cu-symitar",
+                account_kind="checking",
+                sign_convention="positive_inflow",
+            )
+        self.assertEqual(len(parsed_cu["rows"]), 2)
+        self.assertEqual(parsed_cu["rows"][0]["signed_cents"], -15025)
+        self.assertEqual(parsed_cu["rows"][1]["signed_cents"], 100000)
+
+    def test_non_statement_pdfs_and_brokerage_balance_csv_guardrails(self) -> None:
+        from local_cpa.smb_intake import import_bank_csv
+
+        samples = [
+            (
+                "Insurance Policy / Renewal",
+                "Automobile Policy Renewal\nPolicy Number: AUTO-9991\nAuto ID Card\n"
+                "Lienholder: Chase Auto Finance\nDeductible: $500.00\n11/01/2026 Premium $612.00\n",
+            ),
+            (
+                "Mortgage Statement",
+                "Mortgage Statement\nStatement Date: 12/21/2026\n"
+                "Outstanding Principal: $350,000.00\nInterest Rate: 6.500%\n"
+                "Escrow (Taxes and Insurance): $400.00\nRegular Monthly Payment: $2,400.00\n",
+            ),
+            (
+                "Certificate / CD Maturity Notice",
+                "Certificate Maturity Notice\nNotice Date: 11/27/2026\n"
+                "Maturity Date: 12/26/2026\nOriginal Balance: $5,000.00\n"
+                "Maturity Balance: $5,250.00\nYour Certificate will automatically renew.\n",
+            ),
+            (
+                "401(k) / Retirement Account Statement",
+                "ACME CORP 401(K) PLAN\nRetirement Account Summary\n"
+                "Vested Balance $85,000.00\nEmployer Contributions $1,200.00\n"
+                "Asset Allocation 80% Stocks 20% Bonds\n",
+            ),
+        ]
+        for expected_label, txt in samples:
+            with _mock_pdfplumber([_FakePdfPage(text=txt)]):
+                with self.assertRaises(ValueError) as ctx:
+                    parse_bank_statement_pdf(b"%PDF-1.7\n%non-stmt", account_kind="checking")
+            self.assertIn(expected_label, str(ctx.exception))
+
+        bal_csv = (
+            '"Balances for account XXXX-1234 as of 12/31/2026 08:00 PM ET"\n\n'
+            'Account Value,"$50,000.00"\n'
+            'Cash & Cash Investments,"$5,000.00"\n'
+            'Market Value,"$45,000.00"\n'
+        ).encode("utf-8")
+        with self.assertRaises(ValueError) as ctx_csv:
+            import_bank_csv(
+                "pdf-client",
+                self.chk["id"],
+                bal_csv,
+                filename="Balances_20261231.CSV",
+                data_dir=self.data_dir,
+            )
+        self.assertIn("Account Balance Snapshot CSV", str(ctx_csv.exception))
+
+    def test_auto_route_classifies_and_creates_credit_card_account(self) -> None:
+        from local_cpa.pdf_intake import classify_pdf_for_routing, resolve_or_create_routed_account
+
+        cc_page = _FakePdfPage(
+            text=(
+                "www.chase.com/cardhelp\n"
+                "Account Number: XXXX XXXX XXXX 8951\n"
+                "Statement Period: 11/13/2026 - 12/12/2026\n"
+                "Previous Balance $100.00\n"
+                "New Balance $50.00\n"
+                "Minimum Payment Due $35.00\n"
+                "Credit Access Line $10,000\n"
+                "Available Credit $9,950\n"
+            )
+        )
+        with _mock_pdfplumber([cc_page]):
+            info = classify_pdf_for_routing(b"%PDF-1.7\n%auto-cc", filename="20261212-statements-8951-.pdf")
+        self.assertEqual(info["kind"], "credit_card")
+        self.assertEqual(info["institution"], "Chase")
+        self.assertEqual(info["last4"], "8951")
+
+        acct1, created1 = resolve_or_create_routed_account(
+            "pdf-client",
+            kind=info["kind"],
+            institution=info["institution"],
+            last4=info["last4"],
+            data_dir=self.data_dir,
+        )
+        self.assertTrue(created1)
+        self.assertEqual(acct1["kind"], "credit_card")
+        self.assertEqual(acct1["last4"], "8951")
+        self.assertEqual(acct1["sign_convention"], "positive_outflow")
+
+        # Second call with same last4 reuses the same account cleanly
+        acct2, created2 = resolve_or_create_routed_account(
+            "pdf-client",
+            kind=info["kind"],
+            institution=info["institution"],
+            last4=info["last4"],
+            data_dir=self.data_dir,
+        )
+        self.assertFalse(created2)
+        self.assertEqual(acct2["id"], acct1["id"])
+
+    def test_p0_p1_non_statement_false_positives_section_resumes_signs_and_routing(self) -> None:
+        from local_cpa.pdf_intake import (
+            _detect_institution_display,
+            _detect_non_statement_document,
+            _detect_section_sign,
+            _extract_account_last4,
+            _extract_last4_from_filename,
+            _normalize_signed_cents,
+            _parse_pdf_money,
+            resolve_or_create_routed_account,
+        )
+
+        # P0-1: Real checking statements containing 401(k) payroll txns, paperless mortgage promo,
+        # or combined checking + CD box must NEVER be intercepted as non-statement docs.
+        checking_with_401k = (
+            "First Local Bank\n"
+            "Statement Period: 01/01/2026 - 01/31/2026\n"
+            "Beginning Balance: $5,000.00\n"
+            "Ending Balance: $4,500.00\n"
+            "Electronic Withdrawals\n"
+            "01/15 GUSTO 401(K) EMPLOYER CONTRIBUTIONS 500.00\n"
+        )
+        self.assertIsNone(_detect_non_statement_document(checking_with_401k))
+
+        checking_with_mortgage_promo = (
+            "Community Bank Checking\n"
+            "Beginning Balance: $2,000.00\n"
+            "Account Activity\n"
+            "01/05 OFFICE DEPOT 100.00\n"
+            + (" " * 1600)
+            + "Go paperless! View your Mortgage Statement online today.\n"
+        )
+        self.assertIsNone(_detect_non_statement_document(checking_with_mortgage_promo))
+
+        checking_with_cd_box = (
+            "Local Credit Union\n"
+            "Statement of Account\n"
+            "01/05 GROCERY 50.00\n"
+            "Share Certificate Maturity Notice: Maturity Date 12/31/2026 Maturity Balance $10,000 automatically renew.\n"
+        )
+        self.assertIsNone(_detect_non_statement_document(checking_with_cd_box))
+
+        # Even without standard bank activity headers, a date-prefixed 401(k) txn line in body must not trigger Rule 3
+        minimal_stmt_401k = (
+            "Small Town Bank\n"
+            "Checking Summary\n"
+            "01/15 GUSTO 401(K) EMPLOYER CONTRIBUTIONS -500.00\n"
+        )
+        self.assertIsNone(_detect_non_statement_document(minimal_stmt_401k))
+
+        # P0-2 & P0-3: _detect_section_sign anchors tightly and ignores prose/wrapped descriptions/amounts
+        self.assertIsNone(_detect_section_sign("Credits may take 3-5 business days to post."))
+        self.assertIsNone(_detect_section_sign("REFUNDS DEPT"))
+        self.assertIsNone(_detect_section_sign("ACME DEPOSITS"))
+        self.assertIsNone(_detect_section_sign("Withdrawals 1,234.56-"))
+        self.assertIsNone(_detect_section_sign("Credits .00"))
+        self.assertEqual(_detect_section_sign("Deposits and Additions"), "inflow")
+        self.assertEqual(_detect_section_sign("Electronic Withdrawals (Continued)"), "outflow")
+        self.assertEqual(_detect_section_sign("Fees Charged"), "outflow")
+
+        # P0-2: Page 2+ "ACCOUNT ACTIVITY (CONTINUED)" preserves active cur_section AND
+        # _RESUME_TXN_SECTION_RE resumes cleanly on real headings after non-txn disclosures.
+        p1 = _FakePdfPage(
+            text=(
+                "JPMorgan Chase Bank, N.A.\n"
+                "Statement Period: 01/01/2026 - 01/31/2026\n"
+                "Beginning Balance: $1,000.00\n"
+                "Ending Balance: $600.00\n"
+                "IMPORTANT INFORMATION ABOUT YOUR ACCOUNT\n"
+                "Credits may take 3-5 business days to post.\n"
+                "Electronic Withdrawals\n"
+                "01/05 VENDOR ONE 100.00\n"
+                "REFUNDS DEPT\n"
+                "01/06 VENDOR TWO 150.00\n"
+            )
+        )
+        p2 = _FakePdfPage(
+            text=(
+                "ACCOUNT ACTIVITY (CONTINUED)\n"
+                "01/20 VENDOR THREE 100.00\n"
+                "TOTALS YEAR-TO-DATE\n"
+                "Total Fees Charged in 2026 $50.00\n"
+                "Fees Charged\n"
+                "01/25 MONTHLY SERVICE FEE 50.00\n"
+            )
+        )
+        with _mock_pdfplumber([p1, p2]):
+            parsed_mp = parse_bank_statement_pdf(
+                b"%PDF-1.7\n%page2-cont",
+                account_kind="checking",
+                sign_convention="positive_inflow",
+            )
+        self.assertEqual(
+            [(r["raw_description"], r["signed_cents"]) for r in parsed_mp["rows"]],
+            [
+                ("VENDOR ONE", -10000),
+                ("VENDOR TWO", -15000),
+                ("VENDOR THREE", -10000),
+                ("MONTHLY SERVICE FEE", -5000),
+            ],
+        )
+
+        # P0-3: Explicit signs override section_sign cleanly for returned deposits/payments & refunds
+        self.assertEqual(
+            _normalize_signed_cents(
+                -25000, "-250.00",
+                section_sign="inflow", account_kind="checking",
+                sign_convention="positive_inflow", detected_bank="chase",
+            ),
+            -25000,
+        )
+        self.assertEqual(
+            _normalize_signed_cents(
+                30000, "+300.00",
+                section_sign="inflow", account_kind="credit_card",
+                sign_convention="positive_outflow", detected_bank="chase",
+            ),
+            -30000,
+        )
+        self.assertEqual(
+            _normalize_signed_cents(
+                4500, "+45.00",
+                section_sign="outflow", account_kind="credit_card",
+                sign_convention="positive_inflow", detected_bank="chase",
+            ),
+            4500,
+        )
+        self.assertEqual(
+            _normalize_signed_cents(
+                -5000, "-50.00",
+                section_sign="outflow", account_kind="credit_card",
+                sign_convention="positive_outflow", detected_bank="chase",
+            ),
+            5000,
+        )
+
+        # P0-3: "- $.41" parsing and skipping 0.00 rows in table extraction
+        val_spaced, st_spaced = _parse_pdf_money("- $.41")
+        self.assertEqual(st_spaced, "ok")
+        self.assertEqual(str(val_spaced), "-0.41")
+
+        zero_tbl_page = _FakePdfPage(
+            text="Wells Fargo Checking\n03/01/2026 - 03/31/2026\n",
+            tables=[
+                [
+                    ["Date", "Description", "Amount"],
+                    ["03/05", "INTEREST CHARGE", "0.00"],
+                    ["03/10", "OFFICE SUPPLY", "-25.00"],
+                ]
+            ],
+        )
+        with _mock_pdfplumber([zero_tbl_page]):
+            parsed_tbl = parse_bank_statement_pdf(
+                b"%PDF-1.7\n%tbl-zero",
+                account_kind="checking",
+                sign_convention="positive_inflow",
+            )
+        self.assertEqual(len(parsed_tbl["rows"]), 1)
+        self.assertEqual(parsed_tbl["rows"][0]["signed_cents"], -2500)
+
+        # P1: Non-greedy _extract_account_last4 (stops before phone numbers and newlines/dates)
+        self.assertEqual(_extract_account_last4("Account Number: XXXX-1234   800-555-9999"), "1234")
+        self.assertEqual(_extract_account_last4("Account Number: XXXX-1234 888-555-9999"), "1234")
+        self.assertEqual(_extract_account_last4("Account Number: 000012345678\n2026-01-31"), "5678")
+        self.assertEqual(_extract_account_last4("Account Number: XXXX-4321 2026-01-31"), "4321")
+
+        # P1: Symitar amount-first handles digit/#-leading merchants and decimal-ending descriptions
+        symitar_page = _FakePdfPage(
+            text=(
+                "Statement of Account\n"
+                "Statement For 11/01/2026 - 11/30/2026\n"
+                "11/02 12.50- 987.50 7-ELEVEN #0123\n"
+                "11/03 45.00- 942.50 1-800-FLOWERS\n"
+                "11/04 39.99- 902.51 24 HOUR FITNESS\n"
+                "11/05 8.75- 893.76 365 MARKET\n"
+                "11/06 200.00- 693.76 #1042 CHECK\n"
+                "11/07 35.00- 658.76 OVERDRAFT FEE 50.00\n"
+            )
+        )
+        with _mock_pdfplumber([symitar_page]):
+            parsed_sym = parse_bank_statement_pdf(
+                b"%PDF-1.7\n%symitar-hardened",
+                account_kind="checking",
+                sign_convention="positive_inflow",
+            )
+        self.assertEqual(
+            [(r["raw_description"], r["signed_cents"]) for r in parsed_sym["rows"]],
+            [
+                ("7-ELEVEN #0123", -1250),
+                ("1-800-FLOWERS", -4500),
+                ("24 HOUR FITNESS", -3999),
+                ("365 MARKET", -875),
+                ("#1042 CHECK", -20000),
+                ("OVERDRAFT FEE 50.00", -3500),
+            ],
+        )
+
+        # P1: _detect_institution_display ignores txn body lines like ACH CHASE CREDIT CRD AUTOPAY
+        local_bank_text = (
+            "First Community Credit Union\n"
+            "Statement Period: 01/01/2026 - 01/31/2026\n"
+            "01/10 ACH CHASE CREDIT CRD AUTOPAY -500.00\n"
+            + (" " * 1600)
+            + "01/20 ACH CHASE CREDIT CRD AUTOPAY -500.00\n"
+        )
+        self.assertEqual(_detect_institution_display(local_bank_text, "statement.pdf"), "")
+
+        # P1: _extract_last4_from_filename rejects MMDD date suffixes
+        self.assertEqual(_extract_last4_from_filename("checking_0131.csv"), "")
+        self.assertEqual(_extract_last4_from_filename("stmt_1231.csv"), "")
+        self.assertEqual(_extract_last4_from_filename("checking_4812.csv"), "4812")
+        self.assertEqual(_extract_last4_from_filename("acct_0131.csv"), "0131")
+
+        # P1: resolve_or_create_routed_account never merges two distinct checking last4s into one untagged account
+        create_workspace("route-multi", "Route Multi LLC", tax_year=2026, data_dir=self.data_dir)
+        untagged = add_bank_account(
+            "route-multi",
+            account_code="1010",
+            institution="",
+            last4="",
+            kind="checking",
+            sign_convention="positive_inflow",
+            data_dir=self.data_dir,
+        )
+        r1, c1 = resolve_or_create_routed_account(
+            "route-multi", kind="checking", institution="Chase", last4="1111", data_dir=self.data_dir
+        )
+        self.assertFalse(c1)
+        self.assertEqual(r1["id"], untagged["id"])
+        self.assertEqual(r1["last4"], "1111")
+
+        r2, c2 = resolve_or_create_routed_account(
+            "route-multi", kind="checking", institution="Wells Fargo", last4="2222", data_dir=self.data_dir
+        )
+        self.assertTrue(c2)
+        self.assertNotEqual(r2["id"], r1["id"])
+        self.assertEqual(r2["last4"], "2222")
+
 
 if __name__ == "__main__":
     unittest.main()

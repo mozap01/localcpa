@@ -20,6 +20,7 @@ import datetime
 import hashlib
 import os
 import re
+import shutil
 import sqlite3
 import tempfile
 from dataclasses import dataclass
@@ -57,6 +58,24 @@ RESERVED_SLUGS = frozenset(
         "prn",
         "aux",
         "nul",
+        "com1",
+        "com2",
+        "com3",
+        "com4",
+        "com5",
+        "com6",
+        "com7",
+        "com8",
+        "com9",
+        "lpt1",
+        "lpt2",
+        "lpt3",
+        "lpt4",
+        "lpt5",
+        "lpt6",
+        "lpt7",
+        "lpt8",
+        "lpt9",
     }
 )
 VALID_FILING_STATUSES = frozenset({"single", "mfj", "mfs", "hoh"})
@@ -496,6 +515,45 @@ def create_workspace(
     return result
 
 
+def delete_workspace(
+    slug: str,
+    *,
+    confirm_slug: str = "",
+    data_dir: Optional[Path] = None,
+) -> Dict[str, Any]:
+    """
+    Permanently delete a client workspace directory (`books/<slug>/`) and remove it from
+    `firm.sqlite`. Requires `confirm_slug == slug` to guard against accidental deletion.
+    """
+    clean_slug = validate_workspace_slug(slug)
+    if str(confirm_slug or "").strip() != clean_slug:
+        raise ValueError(
+            f"Confirmation mismatch: pass confirm_slug={clean_slug!r} to delete workspace {clean_slug!r}."
+        )
+    paths = resolve_workspace_paths(clean_slug, data_dir=data_dir)
+    existed_dir = paths.root_dir.exists()
+    if existed_dir:
+        shutil.rmtree(paths.root_dir)
+
+    con = open_firm_db(_firm_db_for(data_dir))
+    existed_reg = False
+    try:
+        cur = con.execute("DELETE FROM workspaces_registry WHERE slug = ?", (clean_slug,))
+        existed_reg = cur.rowcount > 0
+        con.commit()
+    finally:
+        con.close()
+
+    if not existed_dir and not existed_reg:
+        raise FileNotFoundError(f"Workspace {clean_slug!r} does not exist.")
+    return {
+        "slug": clean_slug,
+        "deleted": True,
+        "removed_files": existed_dir,
+        "removed_registry": existed_reg,
+    }
+
+
 def list_workspaces(data_dir: Optional[Path] = None) -> List[Dict[str, Any]]:
     """List all registered client workspaces from `firm.sqlite`, ordered by slug."""
     fcon = open_firm_db(_firm_db_for(data_dir))
@@ -840,7 +898,9 @@ def list_bank_accounts(slug: str, data_dir: Optional[Path] = None) -> List[Dict[
 
 
 def _sanitize_filename(filename: str) -> str:
-    base = Path(str(filename)).name
+    cleaned = str(filename or "").replace("\x00", "").replace("\r", "").replace("\n", "")
+    parts = [p for p in re.split(r"[\\/]+", cleaned) if p]
+    base = parts[-1] if parts else ""
     safe = re.sub(r"[^A-Za-z0-9._-]+", "_", base).lstrip(".")
     if not safe:
         safe = "document.bin"
@@ -865,7 +925,11 @@ def store_source_document(
     raw_bytes = bytes(content)
     sha = hashlib.sha256(raw_bytes).hexdigest()
     safe_name = _sanitize_filename(filename)
-    orig_name = Path(str(filename)).name or safe_name
+    raw_orig = str(filename or "").replace("\x00", "").replace("\r", "").replace("\n", "")
+    orig_parts = [p for p in re.split(r"[\\/]+", raw_orig) if p]
+    orig_name = (orig_parts[-1].strip() if orig_parts else "") or safe_name
+    if orig_name in (".", ".."):
+        orig_name = safe_name
     mime_clean = str(mime_type).strip() or "application/octet-stream"
 
     paths = resolve_workspace_paths(slug, data_dir=data_dir)
@@ -875,6 +939,7 @@ def store_source_document(
 
     # Defense-in-depth confinement under workspace documents_dir
     paths.documents_dir.mkdir(parents=True, exist_ok=True)
+    _chmod_0700(paths.documents_dir)
     abs_path.relative_to(paths.documents_dir.resolve())
 
     con = open_workspace_ledger(slug, data_dir=data_dir)
@@ -908,6 +973,7 @@ def store_source_document(
             }
 
         shard_dir.mkdir(parents=True, exist_ok=True)
+        _chmod_0700(shard_dir)
         tmp_path: Optional[Path] = None
         try:
             with tempfile.NamedTemporaryFile(dir=shard_dir, delete=False) as tf:

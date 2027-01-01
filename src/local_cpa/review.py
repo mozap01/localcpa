@@ -14,7 +14,10 @@ import sqlite3
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 
-from .guardrails import is_auto_approve_blocked as _guardrails_auto_approve_blocked
+from .guardrails import (
+    is_auto_approve_blocked as _guardrails_auto_approve_blocked,
+    normalize_payee as _normalize_payee,
+)
 from .ledger import (
     _insert_entry_tx,
     _reverse_entry_tx,
@@ -655,10 +658,12 @@ def get_review_queue(
     finally:
         con.close()
 
-    grouped: Dict[Tuple[str, str], List[Dict[str, Any]]] = {}
+    grouped: Dict[Tuple[str, str, str], List[Dict[str, Any]]] = {}
     for r in rows:
-        group_payee = (r["norm_payee"] or "").strip() or r["raw_description"]
-        key = (group_payee, r["status"])
+        stored_norm = (r["norm_payee"] or "").strip()
+        group_payee = (_normalize_payee(stored_norm) or stored_norm) if stored_norm else r["raw_description"]
+        direction = "inflow" if int(r["signed_cents"]) > 0 else "outflow"
+        key = (group_payee, r["status"], direction)
         cur_acct = r["target_account_code"]
         drift = _compute_prior_month_drift(
             r["norm_payee"] or "",
@@ -739,7 +744,7 @@ def get_review_queue(
         grouped.setdefault(key, []).append(txn_dict)
 
     groups: List[Dict[str, Any]] = []
-    for (payee, status), txns in grouped.items():
+    for (payee, status, direction), txns in grouped.items():
         net_cents = sum(t["signed_cents"] for t in txns)
         total_abs_cents = sum(abs(t["signed_cents"]) for t in txns)
 
@@ -845,6 +850,7 @@ def get_review_queue(
         groups.append(
             {
                 "norm_payee": payee,
+                "direction": direction,
                 "status": status,
                 "txn_count": len(txns),
                 "net_cents": net_cents,
@@ -880,6 +886,7 @@ def get_review_queue(
             EXCEPTION_BUCKET_ORDER.get(g["exception_bucket"], 99),
             -g["total_abs_cents"],
             g["norm_payee"],
+            g["direction"],
         )
     )
 

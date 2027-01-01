@@ -99,9 +99,414 @@ def validate_pdf_bytes(pdf_bytes: bytes) -> None:
         raise ValueError("Invalid PDF file: missing '%PDF-' magic header.")
 
 
+def _detect_non_statement_document(text: str) -> Optional[str]:
+    """
+    Detect common non-bank/non-card supporting documents (insurance policies,
+    mortgage statements, CD maturity notices, 401(k)/retirement summaries) before
+    scraping random dates/amounts into bank_txns.
+    Returns a human-readable document type label if detected, else None.
+    """
+    raw = text or ""
+    low = " ".join(raw.lower().split())
+    if not low:
+        return None
+
+    has_bank_activity = any(
+        k in low
+        for k in (
+            "deposits and additions",
+            "deposits and credits",
+            "electronic withdrawals",
+            "withdrawals and debits",
+            "atm & debit card",
+            "account activity",
+            "payments and other credits",
+            "payments and credits",
+            "statement of account",
+            "beginning balance",
+            "previous balance",
+        )
+    )
+    if has_bank_activity:
+        return None
+
+    # Inspect only title/header lines (first 1500 chars, excluding date-prefixed txn lines)
+    # so body transactions (e.g. "01/15 GUSTO 401(K) EMPLOYER CONTRIBUTIONS") or page-2
+    # promotional footers never trigger false positives.
+    hdr_lines = [
+        ln
+        for ln in raw[:1500].splitlines()
+        if not re.match(r"^\s*(?:\d{4}-\d{2}-\d{2}|\d{1,2}/\d{1,2})", ln)
+    ]
+    hdr = " ".join(" ".join(hdr_lines).lower().split())
+
+    # 1. Mortgage Statement (has principal/escrow/interest rate, not checking activity)
+    if (
+        "mortgage statement" in hdr
+        or (
+            "outstanding principal" in hdr
+            and "escrow" in hdr
+            and ("regular monthly payment" in hdr or "interest rate" in hdr)
+        )
+    ):
+        return "Mortgage Statement"
+
+    # 2. CD / Certificate Maturity Notice
+    if (
+        "certificate maturity notice" in hdr
+        or (
+            "maturity date" in hdr
+            and "maturity balance" in hdr
+            and "automatically renew" in hdr
+        )
+    ):
+        return "Certificate / CD Maturity Notice"
+
+    # 3. 401(k) / Retirement Plan Summary
+    if (
+        ("401(k)" in hdr or "retirement account summary" in hdr or "retirement plan" in hdr)
+        and (
+            "vested balance" in hdr
+            or "asset allocation" in hdr
+            or "primary beneficiary" in hdr
+            or "employer contributions" in hdr
+        )
+    ):
+        return "401(k) / Retirement Account Statement"
+
+    # 4. Insurance Policy / Renewal / ID Card / Insurance Billing Statement
+    ins_hits = sum(
+        1
+        for k in (
+            "policy renewal",
+            "automobile policy",
+            "homeowner policy",
+            "homeowners policy",
+            "auto id card",
+            "auto and property insurance",
+            "declarations page",
+            "policy number",
+            "deductible",
+            "liability coverage",
+            "insured vehicle",
+        )
+        if k in low
+    )
+    if ins_hits >= 2:
+        return "Insurance Policy / Renewal"
+    if (
+        "auto and property insurance" in low
+        or "policy renewal" in low
+        or "auto id card" in low
+    ):
+        return "Insurance Policy / Renewal"
+
+    # 5. Common US Tax Forms (W-2, 1099-NEC/INT/DIV/B, 1098, Schedule K-1, W-9)
+    if "wage and tax statement" in low or ("form w-2" in low and "employer identification number" in low):
+        return "Tax Form (W-2)"
+    if "nonemployee compensation" in low and "1099-nec" in low:
+        return "Tax Form (1099-NEC)"
+    if "form 1099-int" in low and ("payer's tin" in low or "interest income" in low):
+        return "Tax Form (1099-INT)"
+    if "form 1099-div" in low and "ordinary dividends" in low:
+        return "Tax Form (1099-DIV)"
+    if "form 1098" in low and "mortgage interest statement" in low:
+        return "Tax Form (1098)"
+    if "schedule k-1" in low and ("partner's share" in low or "shareholder's share" in low):
+        return "Tax Form (Schedule K-1)"
+    if "request for taxpayer identification number" in low and "w-9" in low:
+        return "Tax Form (W-9)"
+
+    return None
+
+
+def detect_supporting_pdf(pdf_bytes: bytes, *, filename: str = "") -> Optional[Dict[str, str]]:
+    """
+    Inspect a digital PDF and return `{"label": ..., "text": ...}` if it is a
+    recognized non-statement supporting document (Insurance, Mortgage, CD Notice,
+    401(k)/Retirement, Tax Form), else None.
+    """
+    validate_pdf_bytes(pdf_bytes)
+    try:
+        pdfplumber = _require_pdfplumber()
+        with pdfplumber.open(io.BytesIO(bytes(pdf_bytes))) as pdf:
+            pages = [p.extract_text() or "" for p in pdf.pages]
+    except Exception:
+        return None
+    full_text = "\n".join(pages).strip()
+    if not full_text:
+        return None
+    label = _detect_non_statement_document(full_text)
+    if label is None:
+        return None
+    return {"label": label, "text": full_text, "filename": filename}
+
+
+def _looks_like_credit_card_statement(text: str) -> bool:
+    """
+    Return True when PDF text clearly represents a credit-card statement
+    (requires >= 2 independent card-statement markers to avoid false positives
+    from checking statements that include credit-card promotional blurbs).
+    """
+    low = " ".join((text or "").lower().split())
+    if not low:
+        return False
+    signals = 0
+    if "minimum payment due" in low:
+        signals += 1
+    if "credit limit" in low or "credit access line" in low:
+        signals += 1
+    if "available credit" in low:
+        signals += 1
+    if "interest charge calculation" in low or "annual percentage rate (apr)" in low:
+        signals += 1
+    if "late payment warning" in low or "minimum payment warning" in low:
+        signals += 1
+    return signals >= 2
+
+
+_BANK_DISPLAY_NAMES: Dict[str, str] = {
+    "chase": "Chase",
+    "bofa": "Bank of America",
+    "amex": "American Express",
+    "wells_fargo": "Wells Fargo",
+}
+
+_MONTH_MAX_DAYS = (0, 31, 29, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31)
+
+_FILENAME_EXPLICIT_LAST4_RE = re.compile(
+    r"(?:card|acct|account|ending)[_\-\s]*(\d{4})(?=$|[^0-9])",
+    re.IGNORECASE,
+)
+_FILENAME_LAST4_PATTERNS = (
+    re.compile(r"(?:chase|amex|bofa|wells|visa|mc)[_\-\s]*(\d{4})(?=$|[^0-9])", re.IGNORECASE),
+    re.compile(r"[_\-](\d{4})(?=$|[_\-.])"),
+)
+
+
+def _is_plausible_mmdd(digits: str) -> bool:
+    if len(digits) != 4 or not digits.isdigit():
+        return False
+    mm = int(digits[:2])
+    dd = int(digits[2:])
+    return 1 <= mm <= 12 and 1 <= dd <= _MONTH_MAX_DAYS[mm]
+
+
+def _extract_last4_from_filename(filename: str) -> str:
+    stem = Path(filename or "").stem
+    for m in _FILENAME_EXPLICIT_LAST4_RE.finditer(stem):
+        digits = m.group(1)
+        if digits and not (1990 <= int(digits) <= 2039):
+            return digits
+    for pat in _FILENAME_LAST4_PATTERNS:
+        for m in pat.finditer(stem):
+            digits = m.group(1)
+            if digits and not (1990 <= int(digits) <= 2039) and not _is_plausible_mmdd(digits):
+                return digits
+    return ""
+
+
+def _detect_institution_display(text: str, filename: str = "") -> str:
+    # Check ONLY statement header (first 1500 chars, excluding date-prefixed txn lines)
+    # so transaction descriptions like "ACH CHASE CREDIT CRD AUTOPAY" inside an unknown
+    # local bank/credit union's checking statement NEVER hijack the institution name.
+    hdr_lines = [
+        ln
+        for ln in (text or "")[:1500].splitlines()
+        if not re.match(r"^\s*(?:\d{4}-\d{2}-\d{2}|\d{1,2}/\d{1,2})", ln)
+    ]
+    hdr = "\n".join(hdr_lines).lower()
+    if hdr:
+        if "applefcu" in hdr or "apple federal credit union" in hdr:
+            return "Apple FCU"
+        if "usaa.com" in hdr or "usaa federal savings" in hdr or "usaa credit card" in hdr:
+            return "USAA"
+        bank = _detect_bank_from_text(hdr)
+        if bank in _BANK_DISPLAY_NAMES:
+            return _BANK_DISPLAY_NAMES[bank]
+        if "capital one" in hdr:
+            return "Capital One"
+        if "citibank" in hdr or "citi.com" in hdr:
+            return "Citi"
+        if "discover" in hdr and "credit" in hdr:
+            return "Discover"
+        if "mercury" in hdr and "bank" in hdr:
+            return "Mercury"
+    fn_low = (filename or "").lower()
+    if "chase" in fn_low:
+        return "Chase"
+    if "amex" in fn_low:
+        return "American Express"
+    if "usaa" in fn_low:
+        return "USAA"
+    if "bofa" in fn_low:
+        return "Bank of America"
+    return ""
+
+
+def classify_pdf_for_routing(pdf_bytes: bytes, *, filename: str = "") -> Dict[str, Any]:
+    """
+    Inspect a digital PDF statement before import to determine:
+      - whether it is a non-statement supporting document (raises friendly ValueError),
+      - whether it is a credit_card vs. checking statement,
+      - institution display name and last-4 digits for automatic account routing.
+    """
+    validate_pdf_bytes(pdf_bytes)
+    pdfplumber = _require_pdfplumber()
+    try:
+        with pdfplumber.open(io.BytesIO(bytes(pdf_bytes))) as pdf:
+            pages = [p.extract_text() or "" for p in pdf.pages]
+    except Exception:
+        # Let parse_bank_statement_pdf raise its canonical password/corrupt PDF message
+        return {
+            "kind": "checking",
+            "institution": _detect_institution_display("", filename),
+            "last4": _extract_last4_from_filename(filename),
+        }
+
+    full_text = "\n".join(pages).strip()
+    if not full_text:
+        return {
+            "kind": "checking",
+            "institution": _detect_institution_display("", filename),
+            "last4": _extract_last4_from_filename(filename),
+        }
+
+    non_stmt = _detect_non_statement_document(full_text)
+    if non_stmt is not None:
+        raise ValueError(
+            f"Detected {non_stmt} (not a bank or credit-card activity statement). "
+            "Skipped bank import — save this file as a supporting workpaper or receipt instead."
+        )
+
+    first_page = pages[0] if pages else full_text
+    kind = "credit_card" if _looks_like_credit_card_statement(full_text) else "checking"
+    inst = _detect_institution_display(full_text, filename)
+    last4 = _extract_account_last4(first_page) or _extract_last4_from_filename(filename)
+    return {
+        "kind": kind,
+        "institution": inst,
+        "last4": last4,
+    }
+
+
+def resolve_or_create_routed_account(
+    slug: str,
+    *,
+    kind: str,
+    institution: str = "",
+    last4: str = "",
+    data_dir: Optional[Path] = None,
+) -> Tuple[Dict[str, Any], bool]:
+    """
+    Match an existing bank/card account in `slug` by `(kind, last4)` or auto-create
+    a clean GL-backed account (`1010..` for checking, `2110..` for credit cards) so
+    users can drop mixed statement folders without pre-creating accounts by hand.
+    """
+    from .workspaces import add_bank_account, list_bank_accounts
+
+    existing = list_bank_accounts(slug, data_dir=data_dir)
+    clean_l4 = re.sub(r"\D", "", last4 or "")[-4:]
+    eff_kind = "credit_card" if kind == "credit_card" else ("savings" if kind == "savings" else "checking")
+
+    # 1. Exact last4 match within same kind (or any kind when routing a CSV with known card last4)
+    if clean_l4:
+        for acct in existing:
+            acct_l4 = re.sub(r"\D", "", str(acct.get("last4") or ""))[-4:]
+            if acct_l4 == clean_l4 and acct.get("kind") == eff_kind:
+                return acct, False
+
+    # 2. Checking statements reuse the primary checking account when no conflicting last4/institution exists.
+    #    When reusing an untagged (last4 == "") checking account for a statement WITH a last4,
+    #    backfill its last4 (and blank institution) so a second distinct checking account never merges into it.
+    clean_inst = (institution or "").strip()
+    if eff_kind == "checking":
+        for acct in existing:
+            if acct.get("kind") == "checking":
+                acct_l4 = re.sub(r"\D", "", str(acct.get("last4") or ""))[-4:]
+                acct_inst = str(acct.get("institution") or "").strip()
+                inst_conflict = bool(clean_inst and acct_inst and clean_inst.lower() != acct_inst.lower())
+                if inst_conflict:
+                    continue
+                if not clean_l4 or acct_l4 == clean_l4:
+                    return acct, False
+                if not acct_l4 and clean_l4:
+                    from .ledger import _safe_rollback
+                    from .workspaces import open_workspace_ledger
+
+                    con = open_workspace_ledger(slug, data_dir=data_dir)
+                    in_tx = False
+                    try:
+                        con.execute("BEGIN IMMEDIATE")
+                        in_tx = True
+                        if clean_inst and not acct_inst:
+                            con.execute(
+                                "UPDATE bank_accounts SET last4 = ?, institution = ? WHERE id = ? AND last4 = ''",
+                                (clean_l4, clean_inst, int(acct["id"])),
+                            )
+                        else:
+                            con.execute(
+                                "UPDATE bank_accounts SET last4 = ? WHERE id = ? AND last4 = ''",
+                                (clean_l4, int(acct["id"])),
+                            )
+                        con.execute("COMMIT")
+                        in_tx = False
+                    except Exception:
+                        _safe_rollback(con, in_tx)
+                        raise
+                    finally:
+                        con.close()
+                    updated = dict(acct)
+                    updated["last4"] = clean_l4
+                    if clean_inst and not acct_inst:
+                        updated["institution"] = clean_inst
+                    return updated, False
+
+    # 3. Credit card without last4 reuses an untagged credit_card account if present
+    if eff_kind == "credit_card" and not clean_l4:
+        for acct in existing:
+            if acct.get("kind") == "credit_card" and not str(acct.get("last4") or "").strip():
+                return acct, False
+
+    # 4. Auto-create a new bank or credit-card account with the next available GL code
+    used_codes = {str(a.get("account_code") or "") for a in existing}
+    if eff_kind == "credit_card":
+        code_candidates = [str(n) for n in range(2110, 2290, 10)]
+        sign_conv = "positive_outflow"
+        base_name = f"{institution} Credit Card".strip() if institution else "Credit Card"
+    else:
+        code_candidates = ["1010", "1015", "1020", "1025", "1030", "1035", "1040", "1050"]
+        sign_conv = "positive_inflow"
+        base_name = f"{institution} Checking".strip() if institution else "Operating Checking"
+
+    next_code = next((c for c in code_candidates if c not in used_codes), "2190" if eff_kind == "credit_card" else "1055")
+    acct_name = f"{base_name} ····{clean_l4}" if clean_l4 else base_name
+    created = add_bank_account(
+        slug,
+        account_code=next_code,
+        account_name=acct_name,
+        institution=institution,
+        last4=clean_l4,
+        kind=eff_kind,
+        sign_convention=sign_conv,
+        opening_balance_cents=0,
+        data_dir=data_dir,
+    )
+    return created, True
+
+
 def _detect_bank_from_text(text: str) -> str:
     low = (text or "").lower()
-    if "jpmorgan chase" in low or "chase.com" in low or "chase bank" in low or re.search(r"\bchase\b", low):
+    if (
+        "jpmorgan chase" in low
+        or "chase.com" in low
+        or "chase bank" in low
+        or "chase card" in low
+        or "chase mobile" in low
+        or "chase sapphire" in low
+        or "chase ink" in low
+        or (re.search(r"\bchase\b", low) and any(k in low for k in ("checking", "savings", "credit", "statement", "visa", "account")))
+    ):
         return "chase"
     if "bank of america" in low or "bankofamerica.com" in low or "bofa" in low:
         return "bofa"
@@ -164,13 +569,20 @@ def _extract_statement_period(full_text: str) -> Tuple[Optional[str], Optional[s
     return None, None
 
 
-_MONEY_TOKEN_RE = r"[+-]?\$?\s*\(?(?:\d{1,3}(?:,\d{3})+|\d+)\.\d{2}\)?-?"
+_MONEY_TOKEN_RE = r"[+-]?\s*\$?\s*\(?(?:(?:\d{1,3}(?:,\d{3})+|\d+)\.\d{2}|\.\d{2})\)?-?"
 
 
 def _parse_pdf_money(raw: str) -> Tuple[Optional[Decimal], str]:
     s = (raw or "").strip()
     if s.endswith("-") and not s.startswith("-"):
         s = "-" + s[:-1].strip()
+    # Collapse optional whitespace around sign, currency symbol, or parens (e.g. "- $.41", "- $12.34", "( $.41)")
+    s = re.sub(r"^\(\s*", "(", s)
+    s = re.sub(r"\s*\)$", ")", s)
+    s = re.sub(r"^([+-])\s+(\$?)", r"\1\2", s)
+    s = re.sub(r"^([+-]?\$)\s+", r"\1", s)
+    # Normalize sub-dollar tokens without leading zero (e.g. ".95", "-.41", "$.19", "-$.41", "($.41)")
+    s = re.sub(r"^([+-]?\$?\(?\$?)\.(\d{2}\)?)$", r"\g<1>0.\g<2>", s)
     return _parse_money_cell(s, allow_blank=False)
 
 _OPENING_BAL_PATTERNS = (
@@ -211,19 +623,25 @@ def _extract_balances(full_text: str) -> Tuple[Optional[int], Optional[int]]:
     return opening_cents, closing_cents
 
 
+_ACCT_PHONE_OR_DATE_RE = re.compile(
+    r"(?:(?:\+?1[ \t.\-])?(?:\(\d{3}\)|\b\d{3})[ \t.\-]\d{3}[ \t.\-]\d{4}\b"
+    r"|\b(?:19|20)\d{2}-\d{2}-\d{2}\b"
+    r"|\b\d{1,2}/\d{1,2}/\d{2,4}\b)"
+)
+
 _ACCOUNT_LAST4_PATTERNS = (
     re.compile(
-        r"(?:account|acct|card)\s*(?:number|num|no\.?|#)\s*[:\-]?\s*"
-        r"(?:[X*\u2022\d\-\s]{0,24}?)(?P<digits>\d{4,})\b",
+        r"(?:account|acct|card)[ \t]*(?:number|num|no\.?|#)[ \t]*[:\-]?[ \t]*"
+        r"(?P<raw>[X*\u2022\d][X*\u2022\d\-]*(?:[ \t](?!\s)[X*\u2022\d\-]+){0,4})",
         re.IGNORECASE,
     ),
     re.compile(
-        r"(?:account|acct|card)\s+ending(?:\s+in)?\s*[:#\-]?\s*"
+        r"(?:account|acct|card)[ \t]+ending(?:[ \t]+in)?[ \t]*[:#\-]?[ \t]*"
         r"(?:[X*\u2022\-]{0,8})?(?P<digits>\d{4,5})\b",
         re.IGNORECASE,
     ),
     re.compile(
-        r"\bending\s+in\s*[:#\-]?\s*(?:[X*\u2022\-]{0,8})?(?P<digits>\d{4,5})\b",
+        r"\bending[ \t]+in[ \t]*[:#\-]?[ \t]*(?:[X*\u2022\-]{0,8})?(?P<digits>\d{4,5})\b",
         re.IGNORECASE,
     ),
 )
@@ -282,11 +700,19 @@ def _extract_account_last4(header_text: str) -> Optional[str]:
     """Extract the last 4 digits of the statement account/card number from header text."""
     text = (header_text or "")[:4000]
     for pat in _ACCOUNT_LAST4_PATTERNS:
-        m = pat.search(text)
-        if m:
-            digits = m.group("digits")
-            if digits and len(digits) >= 4:
-                return digits[-4:]
+        for m in pat.finditer(text):
+            gd = m.groupdict()
+            if "raw" in gd and gd["raw"]:
+                raw_val = gd["raw"]
+                # Stop before phone numbers (e.g. 800-555-9999) or dates (e.g. 2026-01-31)
+                m_stop = _ACCT_PHONE_OR_DATE_RE.search(raw_val)
+                if m_stop:
+                    raw_val = raw_val[: m_stop.start()].strip()
+                digits = re.sub(r"\D", "", raw_val)
+                if len(digits) >= 4:
+                    return digits[-4:]
+            elif gd.get("digits") and len(gd["digits"]) >= 4:
+                return gd["digits"][-4:]
     return None
 
 
@@ -471,28 +897,84 @@ _SKIP_LINE_PREFIXES = (
 )
 
 _SECTION_INFLOW_RE = re.compile(
-    r"\b(?:deposits\s+and\s+additions|deposits|additions|credits|payments\s+and\s+credits|refunds)\b",
+    r"^(?:"
+    r"(?:electronic\s+|direct\s+|other\s+)?deposits(?:\s+and\s+(?:other\s+)?(?:additions|credits))?|"
+    r"other\s+(?:additions|credits)|"
+    r"additions|"
+    r"credits|"
+    r"payments(?:\s+and\s+(?:other\s+)?credits)?|"
+    r"payments,\s*credits(?:\s+and\s+adjustments)?|"
+    r"returns\s+and\s+(?:other\s+)?credits|"
+    r"merchant\s+credits|"
+    r"refunds(?:\s+and\s+(?:other\s+)?credits)?|"
+    r"account\s+credits"
+    r")(?:\s*\(continued\)|\s+continued)?:?$",
     re.IGNORECASE,
 )
 _SECTION_OUTFLOW_RE = re.compile(
-    r"\b(?:withdrawals|subtractions|electronic\s+withdrawals|atm\s*&\s*debit|checks\s+paid|"
-    r"purchases|charges|debits|fees|other\s+withdrawals|card\s+purchases)\b",
+    r"^(?:"
+    r"(?:electronic\s+|other\s+|atm\s*(?:&|and)\s*debit\s*(?:card\s+)?|debit\s+card\s+)?withdrawals"
+    r"(?:\s+and\s+(?:other\s+)?(?:subtractions|debits))?|"
+    r"atm\s*(?:&|and)\s*debit(?:\s+card)?(?:\s+(?:withdrawals|purchases|transactions))?|"
+    r"subtractions|"
+    r"checks\s+paid|"
+    r"(?:card\s+|new\s+|other\s+)?purchases?(?:\s+and\s+(?:other\s+)?(?:charges|adjustments|debits))?|"
+    r"(?:other\s+|interest\s+|finance\s+)?charges|"
+    r"debits|"
+    r"(?:service\s+|account\s+|other\s+)?fees(?:\s+charged)?|"
+    r"interest\s+charged|"
+    r"cash\s+advances|"
+    r"balance\s+transfers"
+    r")(?:\s*\(continued\)|\s+continued)?:?$",
     re.IGNORECASE,
 )
+_NON_TXN_SECTION_RE = re.compile(
+    r"\b(?:shop\s+with\s+points\s+activity|ultimate\s+rewards|rewards\s+activity|"
+    r"points\s+activity|interest\s+charge\s+calculation|your\s+annual\s+percentage\s+rate|"
+    r"totals\s+year[\-\s]to[\-\s]date|year[\-\s]to[\-\s]date\s+totals|"
+    r"additional\s+disclosures|important\s+information\s+about\s+your\s+account)\b",
+    re.IGNORECASE,
+)
+_RESUME_TXN_SECTION_RE = re.compile(
+    r"^(?:"
+    r"account\s+activity|"
+    r"transaction\s+detail|transactions|"
+    r"(?:electronic\s+|direct\s+|other\s+)?deposits(?:\s+and\s+(?:other\s+)?(?:additions|credits))?|"
+    r"(?:electronic\s+|other\s+|atm\s*(?:&|and)\s*debit\s*(?:card\s+)?|debit\s+card\s+)?withdrawals"
+    r"(?:\s+and\s+(?:other\s+)?(?:subtractions|debits))?|"
+    r"checks\s+paid|"
+    r"payments(?:\s+and\s+(?:other\s+)?credits)?|"
+    r"(?:card\s+|new\s+|other\s+)?purchases?(?:\s+and\s+(?:other\s+)?(?:charges|adjustments|debits))?|"
+    r"fees\s+charged|interest\s+charged|"
+    r"(?:other\s+|interest\s+)?charges|"
+    r"debits|credits"
+    r")(?:\s*\(continued\)|\s+continued)?:?$",
+    re.IGNORECASE,
+)
+_TRAILING_AMOUNT_GUARD_RE = re.compile(r"(?:(?:\d{1,3}(?:,\d{3})+|\d+)\.\d{2}|\.\d{2})\)?-?\s*$")
+
+
+def _is_clean_section_heading(low: str) -> bool:
+    if not low or len(low) > 72:
+        return False
+    # Section headings do not start with a date, end with an amount (including trailing-minus or .00),
+    # or contain sentence punctuation like periods/question/exclamation marks.
+    if re.match(r"^(?:\d{4}-\d{2}-\d{2}|\d{1,2}/\d{1,2})", low):
+        return False
+    if _TRAILING_AMOUNT_GUARD_RE.search(low):
+        return False
+    if any(ch in low for ch in (".", "?", "!", ";")):
+        return False
+    return True
 
 
 def _detect_section_sign(line_text: str) -> Optional[str]:
     low = " ".join((line_text or "").strip().lower().split())
-    if not low or len(low) > 80:
+    if not _is_clean_section_heading(low):
         return None
-    # Section headings do not start with a transaction date or end with a dollar amount
-    if re.match(r"^\d{1,2}/\d{1,2}", low):
-        return None
-    if re.search(r"\d+\.\d{2}\s*$", low):
-        return None
-    if _SECTION_INFLOW_RE.search(low) and not _SECTION_OUTFLOW_RE.search(low):
+    if _SECTION_INFLOW_RE.match(low) and not _SECTION_OUTFLOW_RE.match(low):
         return "inflow"
-    if _SECTION_OUTFLOW_RE.search(low) and not _SECTION_INFLOW_RE.search(low):
+    if _SECTION_OUTFLOW_RE.match(low) and not _SECTION_INFLOW_RE.match(low):
         return "outflow"
     return None
 
@@ -527,17 +1009,19 @@ def _normalize_signed_cents(
     has_explicit_neg = txt.startswith("-") or txt.endswith("-") or (txt.startswith("(") and txt.endswith(")"))
     has_explicit_pos = txt.startswith("+")
 
+    # Always honor explicit signs even inside a section heading (e.g., returned deposit `-250.00`
+    # inside Deposits, returned payment `+300.00` inside Payments on positive_outflow card,
+    # refund `+45.00` inside Purchases on positive_inflow card, or card refund `-50.00` inside Purchases).
+    if has_explicit_neg or has_explicit_pos:
+        signed_explicit = -abs(raw_cents) if has_explicit_neg else abs(raw_cents)
+        if account_kind == "credit_card" and sign_convention == "positive_outflow":
+            return -signed_explicit
+        return signed_explicit
+
     if section_sign == "inflow":
         return abs(raw_cents)
     if section_sign == "outflow":
         return -abs(raw_cents)
-
-    if has_explicit_neg or has_explicit_pos:
-        # Respect explicit sign_convention; only flip explicit signs on credit cards
-        # when sign_convention is positive_outflow (charges positive, payments negative).
-        if account_kind == "credit_card" and sign_convention == "positive_outflow":
-            return -raw_cents
-        return raw_cents
 
     # Unsigned positive amount with no section header
     if account_kind == "credit_card" or sign_convention == "positive_outflow":
@@ -666,8 +1150,11 @@ def _extract_rows_from_table(
             amt_val, amt_st = _parse_pdf_money(amt_raw)
             if amt_val is None or amt_st != "ok":
                 continue
+            raw_cents = _dec_to_cents(amt_val)
+            if raw_cents == 0:
+                continue
             signed_cents = _normalize_signed_cents(
-                _dec_to_cents(amt_val),
+                raw_cents,
                 amt_raw,
                 section_sign=None,
                 account_kind=account_kind,
@@ -688,12 +1175,20 @@ def _extract_rows_from_table(
     return rows_out
 
 
-# Line pattern: <date> <description> <amount> [optional trailing running balance]
+# Line pattern A (Chase/BofA/USAA/Wells/Amex): <date> <description> <amount> [optional trailing balance]
 _TXN_LINE_RE = re.compile(
     rf"^(?P<dt>\d{{4}}-\d{{2}}-\d{{2}}|\d{{1,2}}/\d{{1,2}}(?:/\d{{2,4}})?)\s+"
     rf"(?P<rest>.+?)\s+"
     rf"(?P<amt>{_MONEY_TOKEN_RE})"
     rf"(?:\s+(?P<bal>{_MONEY_TOKEN_RE}))?$"
+)
+
+# Line pattern B (Credit unions / Symitar / Apple FCU): <date> <amount(-)> [<balance>] <description>
+_TXN_LINE_AMT_FIRST_RE = re.compile(
+    rf"^(?P<dt>\d{{4}}-\d{{2}}-\d{{2}}|\d{{1,2}}/\d{{1,2}}(?:/\d{{2,4}})?)\s+"
+    rf"(?P<amt>{_MONEY_TOKEN_RE})\s+"
+    rf"(?:(?P<bal>{_MONEY_TOKEN_RE})\s+)?"
+    rf"(?P<rest>(?=[A-Za-z0-9#])(?=.*[A-Za-z]).+)$"
 )
 
 
@@ -707,13 +1202,44 @@ def _extract_rows_from_text_lines(
     sign_convention: str,
     detected_bank: str,
     section_sign: Optional[str],
+    section_state: Optional[Dict[str, bool]] = None,
 ) -> Tuple[List[Dict[str, Any]], Optional[str]]:
     rows_out: List[Dict[str, Any]] = []
     cur_section = section_sign
+    skip_section = bool(section_state.get("in_non_txn_section", False)) if section_state is not None else False
 
     for line_idx, raw_line in enumerate((page_text or "").splitlines(), start=1):
         line = " ".join(raw_line.strip().split())
         if not line:
+            continue
+
+        low = line.lower()
+        # Enter non-transaction sections (rewards/points tables, APR disclosures, YTD summaries)
+        if len(low) <= 95 and not re.match(r"^\d{1,2}/\d{1,2}", low) and _NON_TXN_SECTION_RE.search(low):
+            skip_section = True
+            cur_section = None
+            continue
+        if skip_section:
+            if _is_clean_section_heading(low) and _RESUME_TXN_SECTION_RE.match(low):
+                skip_section = False
+            else:
+                continue
+
+        # Reset section sign at section totals (e.g. "Total Payments And Credits For This Period $0.00")
+        # or fresh neutral transaction headings ("Transactions", "Account Activity").
+        # Preserve active `cur_section` across "(continued)" page breaks!
+        if re.match(r"^(?:total|subtotal)\s+", low):
+            cur_section = None
+            continue
+        if low in (
+            "account activity (continued)",
+            "account activity continued",
+            "transactions (continued)",
+            "transactions continued",
+        ):
+            continue
+        if low in ("transactions", "account activity", "other activity"):
+            cur_section = None
             continue
 
         sec = _detect_section_sign(line)
@@ -721,7 +1247,12 @@ def _extract_rows_from_text_lines(
             cur_section = sec
             continue
 
-        m = _TXN_LINE_RE.match(line)
+        # Check amount-first Symitar/CU lines BEFORE _TXN_LINE_RE so lines like
+        # "11/02 35.00- 508.51 OVERDRAFT FEE 50.00" never invert amount and description.
+        m = _TXN_LINE_AMT_FIRST_RE.match(line)
+        used_amt_first = m is not None
+        if not m:
+            m = _TXN_LINE_RE.match(line)
         if not m:
             continue
 
@@ -738,10 +1269,15 @@ def _extract_rows_from_text_lines(
         if amt_val is None or amt_st != "ok":
             continue
 
+        raw_cents = _dec_to_cents(amt_val)
+        if raw_cents == 0:
+            # Skip $0.00 informational lines (e.g. "Interest Charged on Purchases $0.00")
+            continue
+
         signed_cents = _normalize_signed_cents(
-            _dec_to_cents(amt_val),
+            raw_cents,
             amt_raw,
-            section_sign=cur_section,
+            section_sign=None if used_amt_first else cur_section,
             account_kind=account_kind,
             sign_convention=sign_convention,
             detected_bank=detected_bank,
@@ -755,6 +1291,8 @@ def _extract_rows_from_text_lines(
                 "source_row_index": line_idx,
             }
         )
+    if section_state is not None:
+        section_state["in_non_txn_section"] = skip_section
     return rows_out, cur_section
 
 
@@ -806,6 +1344,19 @@ def parse_bank_statement_pdf(
             "enable Local Vision AI fallback (Settings -> Local AI) or export a CSV or digital PDF statement from your bank."
         )
 
+    non_stmt_kind = _detect_non_statement_document(full_text)
+    if non_stmt_kind is not None:
+        raise ValueError(
+            f"Detected {non_stmt_kind} (not a bank or credit-card activity statement). "
+            "Skipped bank import — save this file as a supporting workpaper or receipt instead."
+        )
+
+    if account_kind in ("checking", "savings") and _looks_like_credit_card_statement(full_text):
+        raise ValueError(
+            "This PDF is a Credit Card statement, but you selected a Checking/Savings account. "
+            "Select or add a Credit Card account (e.g., 2110) first so purchases and payments tie out to $0.00."
+        )
+
     detected_bank = _detect_bank_from_text(full_text) if hint == "auto" else hint
     period_start, period_end = _extract_statement_period(full_text)
     opening_cents, closing_cents = _extract_balances(full_text)
@@ -815,6 +1366,7 @@ def parse_bank_statement_pdf(
 
     parsed_rows: List[Dict[str, Any]] = []
     cur_section: Optional[str] = None
+    section_state: Dict[str, bool] = {"in_non_txn_section": False}
 
     for page_num, txt, tables in page_texts:
         page_table_rows: List[Dict[str, Any]] = []
@@ -842,6 +1394,7 @@ def parse_bank_statement_pdf(
                 sign_convention=sign_convention,
                 detected_bank=detected_bank,
                 section_sign=cur_section,
+                section_state=section_state,
             )
             parsed_rows.extend(text_rows)
 

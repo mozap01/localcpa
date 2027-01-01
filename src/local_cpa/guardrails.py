@@ -26,6 +26,8 @@ from .tax_tables import (
 _LEADING_PREFIX_RES: Tuple[re.Pattern[str], ...] = (
     re.compile(r"^PURCHASE\s+AUTHORIZED\s+ON\s+\d{1,2}/\d{1,2}(?:/\d{2,4})?\s+"),
     re.compile(r"^RECURRING\s+PAYMENT\s+AUTHORIZED\s+ON\s+\d{1,2}/\d{1,2}(?:/\d{2,4})?\s+"),
+    re.compile(r"^RECURRING\s+WITHDRAWAL\s+DEBIT\s+CARD\s+(?:MERCH\.?\s*POST:\s*)?"),
+    re.compile(r"^WITHDRAWAL\s+DEBIT\s+CARD\s+(?:MERCH\.?\s*POST:\s*)?"),
     re.compile(r"^DEBIT\s+CARD\s+PURCHASE(?:\s+\d{1,2}/\d{1,2}(?:/\d{2,4})?)?\s+"),
     re.compile(r"^CARD\s+PURCHASE(?:\s+\d{1,2}/\d{1,2}(?:/\d{2,4})?)?\s+"),
     re.compile(r"^POS\s+PURCHASE(?:\s+\d{1,2}/\d{1,2}(?:/\d{2,4})?)?\s+"),
@@ -36,6 +38,7 @@ _LEADING_PREFIX_RES: Tuple[re.Pattern[str], ...] = (
     re.compile(r"^ACH\s+DEBIT\s+"),
     re.compile(r"^ACH\s+CREDIT\s+"),
     re.compile(r"^CHECKCARD(?:\s+\d{4})?\s+"),
+    re.compile(r"^(?=[A-Z0-9]*\d)(?=[A-Z0-9]*[A-Z])[A-Z0-9]{12,}\s+"),
     re.compile(r"^SQ\s*\*\s*"),
     re.compile(r"^TST\s*\*\s*"),
     re.compile(r"^SP\s*\*\s*"),
@@ -64,6 +67,73 @@ _STORE_NUM_RE = re.compile(r"(?:\bSTORE\s*#?\s*\d+\b|#\s*\d+[A-Z0-9-]*\b)")
 _REF_TOKEN_RE = re.compile(
     r"(?:\b(?:ST|REF|TXN|TRN|CONF|AUTH|TRACE|ID)[-:#]\s*[A-Z0-9-]{4,}\b"
     r"|\b\d{5,}\b)"
+)
+# Per-order alphanumeric tokens attached with '*' (e.g., AMAZON MKTPL*CT7VI0QH3, AUDIBLE*1A2B3C, KINDLE+*9Z8Y7X)
+# Matched via `_strip_star_order_codes` to avoid stripping `<2-3 letter processor> *<merchant>` like `IN *24HRPLUMBING`.
+_STAR_ORDER_CODE_RE = re.compile(r"\+?\s*\*\s*(?P<code>(?=[A-Z0-9]*\d)[A-Z0-9]{5,})\b")
+_STAR_WORD_RUN_RE = re.compile(r"[A-Z]{5,}")
+
+
+def _strip_star_order_codes(s: str) -> str:
+    def _repl(m: re.Match[str]) -> str:
+        prefix = s[: m.start()].strip()
+        # Never collapse short 1-3 char processor prefixes (e.g. "IN *24HRPLUMBING", "FSP*5STAR PLUMBING")
+        if len(prefix) < 4:
+            return m.group(0)
+        code = m.group("code")
+        if code.isdigit():
+            return " "
+        digit_count = sum(1 for ch in code if ch.isdigit())
+        if digit_count >= 2 and not _STAR_WORD_RUN_RE.search(code):
+            return " "
+        return m.group(0)
+
+    return _STAR_ORDER_CODE_RE.sub(_repl, s)
+# Trailing merchant billing URL clutter when preceded by a merchant name (keeps standalone APPLE.COM/BILL intact)
+_TRAILING_BILL_URL_RE = re.compile(
+    r"(?<=\S)\s+(?:AMZN\.COM/BILL|AMAZON\.COM/BILL|HELP\.UBER\.COM)(?:\s+[A-Z]{2})?\b"
+)
+_AMAZON_MKTPL_CANON_RE = re.compile(
+    r"^(?:AMAZON\s+MKTPL(?:ACE)?(?:\s+PMTS)?|AMZN\s+MKTP(?:\s+US)?)$"
+)
+# Google One duplicated-prefix / monthly-cycle suffixes (e.g., GOOGLE GOOGLE*ONE 01M, GOOGLE GOOGLE*ONE 04M)
+_GOOGLE_ONE_CANON_RE = re.compile(
+    r"^(?:GOOGLE\s*\*?\s*)?GOOGLE\s*\*?\s*ONE(?:\s+\d{1,3}[A-Z])?(?:\s+G\.CO/HELPPAY#?)?(?:\s+[A-Z]{2})?$"
+)
+_US_STATE_CODE_PAT = (
+    r"(?:AL|AK|AZ|AR|CA|CO|CT|DE|DC|FL|GA|HI|ID|IL|IN|IA|KS|KY|LA|ME|MD|MA|"
+    r"MI|MN|MS|MO|MT|NE|NV|NH|NJ|NM|NY|NC|ND|OH|OK|OR|PA|PR|RI|SC|SD|TN|TX|"
+    r"UT|VT|VA|WA|WV|WI|WY)"
+)
+# Franchise store IDs (e.g. MCDONALD'S F1638, MCDONALD'S F253, MCDONALD'S F11238, MCDONALD'S F24871)
+_MCDONALDS_FRANCHISE_RE = re.compile(
+    rf"^(MCDONALD'?S)\s+[FM]\d{{2,6}}(?:\s+(?:[A-Z0-9.'-]+\s+){{0,3}}{_US_STATE_CODE_PAT})?$"
+)
+# General 4-6 digit F/M franchise store suffixes (avoids 3-digit vehicle models like FORD F150/F250/F350)
+_GENERAL_FRANCHISE_ID_RE = re.compile(
+    rf"(?<=[A-Z])\s+[FM]\d{{4,6}}(?:\s+(?:[A-Z0-9.'-]+\s+){{0,3}}{_US_STATE_CODE_PAT})?$"
+)
+# Guardrail: never strip trailing 3-4 digit numbers from transfers, accounts, checks, loans, tax forms, addresses, or years
+_PRESERVE_TRAILING_NUM_RE = re.compile(
+    r"\b(?:TRANSFER|XFER|CHK|CHECKING|SAV|SAVINGS|SHARE|ACCT|ACCOUNT|"
+    r"CHECK|CK|LOAN|MORTGAGE|MTG|WIRE|DEPOSIT|WITHDRAWAL|PAYMENT|PMT|"
+    r"PAYOFF|AUTOPAY|CARD|CRD|VISA|AMEX|MASTERCARD|DISCOVER|SBA|EIDL|"
+    r"TRUCK|PROPERTY|AVE|ST|RD|BLVD|ZELLE|BILLPAY|"
+    r"DIVIDEND|INTEREST|TAX|IRS|FORM|INVOICE|"
+    r"INV|POLICY|SUITE|STE|UNIT|APT|BOX|OFFICE|MICROSOFT|MSFT|PLAN|"
+    r"MEMBER|MEMB|DUES|LICENSE|PERMIT|SUMMIT|CONFERENCE)\b"
+)
+_PROTECTED_TRAILING_NUMS = frozenset({
+    "365", "401", "501", "529", "940", "941",
+    "1040", "1065", "1095", "1098", "1099", "1120", "7216",
+})
+# Trailing bare 3-4 digit retail store number + City/State (e.g., QDOBA 2350 WASHINGTON DC)
+_TRAILING_STORE_NUM_WITH_LOC_RE = re.compile(
+    rf"^(?P<prefix>.*\S)\s+(?P<num>\d{{3,4}})\s+(?:[A-Z][A-Z.'-]*\s+){{1,3}}{_US_STATE_CODE_PAT}$"
+)
+# Trailing bare 3-4 digit retail store number at end (e.g., WAWA 8662, WAWA 680, QDOBA 2350)
+_TRAILING_BARE_STORE_NUM_RE = re.compile(
+    r"^(?P<prefix>.*\S)\s+(?P<num>\d{3,4})$"
 )
 _EDGE_PUNCT_RE = re.compile(r"^[\s\-:,;*]+|[\s\-:,;*]+$")
 _CHECKCARD_WORD_RE = re.compile(r"\bCHECKCARD\b")
@@ -129,6 +199,24 @@ _BUSINESS_SALES_EXCISE_TAX_PATTERNS: Tuple[re.Pattern[str], ...] = (
     re.compile(r"\bPROPERTY\s+TAX\b"),
     re.compile(r"\bCDTFA\b"),
     re.compile(r"\bDEPT\.?\s+OF\s+TAX\s+AND\s+FEE\b"),
+)
+
+# Non-tangible-property operating payments excluded from Treas. Reg. § 1.263(a)-1(f)
+# fixed-asset capitalization review (e.g., insurance premiums & office rent follow
+# Treas. Reg. § 1.263(a)-4(f) prepaid rules, never 1500 Machinery & Equipment).
+# Title insurance on real estate closings is excluded here so it stays capitalizable.
+_TITLE_INSURANCE_RE = re.compile(r"\bTITLE\s+INSURANCE\b")
+_NON_TANGIBLE_ASSET_PATTERNS: Tuple[re.Pattern[str], ...] = (
+    re.compile(r"\bINSURANCE\b"),
+    re.compile(
+        r"\b(?:GEICO|ALLSTATE|STATE\s+FARM(?!\s+(?:STADIUM|ARENA|CENTER|FIELD))|"
+        r"LIBERTY\s+MUTUAL|TRAVELERS|CHUBB|THE\s+HARTFORD|"
+        r"HARTFORD\s+(?:INS|FIRE|CASUALTY|ACCIDENT|UNDERWRITERS)|"
+        r"PROGRESSIVE\s+(?:INS|CASUALTY|AUTO|COMMERCIAL|DIRECT|PREMIER)|"
+        r"NATIONWIDE\s+(?:INS|MUTUAL|FIRE|CASUALTY|AUTO))\b"
+    ),
+    re.compile(r"\b(?:BLUE\s*CROSS|BLUE\s*SHIELD|AETNA|CIGNA|UNITED\s*HEALTH|HUMANA|KAISER\s+PERMANENTE)\b"),
+    re.compile(r"\b(?:OFFICE\s+RENT|RENT\s+PAYMENT|PROPERTY\s+MGMT)\b"),
 )
 
 _ENTERTAINMENT_VENUE_PATTERNS: Tuple[re.Pattern[str], ...] = (
@@ -260,8 +348,46 @@ def normalize_payee(raw_description: str) -> str:
     s = _PHONE_RE.sub(" ", s)
     s = _DATE_RE.sub(" ", s)
     s = _STORE_NUM_RE.sub(" ", s)
+    s = _strip_star_order_codes(s)
     s = _REF_TOKEN_RE.sub(" ", s)
     s = " ".join(s.split())
+    s = _TRAILING_BILL_URL_RE.sub("", s)
+    s = _EDGE_PUNCT_RE.sub("", s).strip()
+    s = " ".join(s.split())
+    if _AMAZON_MKTPL_CANON_RE.match(s):
+        s = "AMAZON MARKETPLACE"
+    elif _GOOGLE_ONE_CANON_RE.match(s):
+        s = "GOOGLE ONE"
+    else:
+        m_mcd = _MCDONALDS_FRANCHISE_RE.match(s)
+        if m_mcd:
+            s = m_mcd.group(1)
+        elif not _PRESERVE_TRAILING_NUM_RE.search(s):
+            s = _GENERAL_FRANCHISE_ID_RE.sub("", s).strip()
+            for _ in range(3):
+                prev_s = s
+                m_loc = _TRAILING_STORE_NUM_WITH_LOC_RE.match(s)
+                if m_loc:
+                    prefix = m_loc.group("prefix").strip()
+                    num = m_loc.group("num")
+                    if len(prefix) >= 3 and prefix[-1].isalpha() and num not in _PROTECTED_TRAILING_NUMS:
+                        s = prefix
+                else:
+                    m_bare = _TRAILING_BARE_STORE_NUM_RE.match(s)
+                    if m_bare:
+                        prefix = m_bare.group("prefix").strip()
+                        num = m_bare.group("num")
+                        is_calendar_year = len(num) == 4 and 1990 <= int(num) <= 2039
+                        if (
+                            len(prefix) >= 3
+                            and prefix[-1].isalpha()
+                            and num not in _PROTECTED_TRAILING_NUMS
+                            and not is_calendar_year
+                        ):
+                            s = prefix
+                if s == prev_s:
+                    break
+
     s = _EDGE_PUNCT_RE.sub("", s).strip()
     s = " ".join(s.split())
 
@@ -586,20 +712,34 @@ def detect_guardrails(
             "Stadium, arena, suite, or event ticket hospitality detected: entertainment is 0% deductible under IRC § 274(a) (route nondeductible entertainment to 3200 Owner Draw, or split separately stated food and beverages to 6242 Business Meals - 50% per IRC § 274(n))."
         )
 
-    # 7. De minimis safe harbor capitalization review on non-transfer/non-tax/non-payroll outflows
+    # 7. De minimis safe harbor capitalization review vs. prepaid expense review on large (> threshold) outflows
     #    Strictly > threshold_cents per Treas. Reg. § 1.263(a)-1(f) ($2,500.00 exact is expensed; $2,500.01+ flagged)
+    is_title_ins = bool(_TITLE_INSURANCE_RE.search(norm_upper) or _TITLE_INSURANCE_RE.search(raw_upper))
+    is_non_tangible_operating = (
+        not is_title_ins
+        and _matches_any(_NON_TANGIBLE_ASSET_PATTERNS, norm_upper, raw_upper)
+    )
     if (
         signed_cents < -eff_threshold_cents
         and not is_transfer
         and not is_tax
         and not is_payroll
     ):
-        flags.append("de_minimis_2500_review")
-        de_minimis_flag = True
         thresh_fmt = fmt_money(Decimal(eff_threshold_cents) / Decimal("100"))
-        explanations.append(
-            f"Outflow exceeds the {thresh_fmt} de minimis safe harbor threshold (Treas. Reg. § 1.263(a)-1(f)): review for fixed-asset capitalization vs. immediate expense."
-        )
+        if is_non_tangible_operating:
+            flags.append("prepaid_expense_review")
+            auto_approve_blocked = True
+            if not block_reason:
+                block_reason = "Large insurance or rent payment requires prepaid expense review (Treas. Reg. § 1.263(a)-4(f))."
+            explanations.append(
+                f"Insurance or rent outflow exceeds {thresh_fmt}: verify whether payment covers a multi-month/12-month prepaid period under Treas. Reg. § 1.263(a)-4(f) (not a tangible fixed asset)."
+            )
+        else:
+            flags.append("de_minimis_2500_review")
+            de_minimis_flag = True
+            explanations.append(
+                f"Outflow exceeds the {thresh_fmt} de minimis safe harbor threshold (Treas. Reg. § 1.263(a)-1(f)): review for fixed-asset capitalization vs. immediate expense."
+            )
 
     return {
         "flags": flags,
@@ -857,6 +997,7 @@ def lookup_merchant_pack(
         return None
 
     out = _copy_merchant_entry(best_entry)
+    out["sched_c_account_code"] = str(best_entry.get("account_code") or "")
     out["account_code"] = resolved_code
     return out
 

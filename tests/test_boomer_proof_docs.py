@@ -637,7 +637,6 @@ class TestStaticSiteAEO(unittest.TestCase):
         # In-app How to Use triggers & dialog semantics
         for marker in (
             'id="btn-open-howto"',
-            'id="btn-menu-howto"',
             'data-open-howto="1"',
             'id="howto-modal"',
             'aria-labelledby="howto-modal-title"',

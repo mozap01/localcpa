@@ -163,6 +163,112 @@ class TestGuardrails(unittest.TestCase):
             "ADOBE CREATIVE",
         )
 
+    def test_normalize_payee_collapses_order_codes_and_preserves_distinct_services(self) -> None:
+        # Random *ORDERCODE suffixes & billing URL clutter collapse into one payee group
+        self.assertEqual(
+            normalize_payee("AMAZON MKTPL*CT7VI0QH3 AMZN.COM/BILL WA"),
+            "AMAZON MARKETPLACE",
+        )
+        self.assertEqual(
+            normalize_payee("AMAZON MKTPL*9B2K8P1Z4"),
+            "AMAZON MARKETPLACE",
+        )
+        self.assertEqual(
+            normalize_payee("AMAZON MKTPLACE PMTS AMZN.COM/BILL WA"),
+            "AMAZON MARKETPLACE",
+        )
+        self.assertEqual(
+            normalize_payee("AMZN MKTP US*1A2B3C4D5 AMZN.COM/BILL WA"),
+            "AMAZON MARKETPLACE",
+        )
+        self.assertEqual(
+            normalize_payee("AMAZON.COM*2B4K9L1X AMZN.COM/BILL WA"),
+            "AMAZON.COM",
+        )
+        self.assertEqual(
+            normalize_payee("AUDIBLE*8Z1K4M9 AMZN.COM/BILL NJ"),
+            "AUDIBLE",
+        )
+        self.assertEqual(
+            normalize_payee("KINDLE+*7Y2M5Q9 WA"),
+            "KINDLE WA",
+        )
+        # Credit-union debit prefixes and leading alphanumeric bank trace IDs strip cleanly
+        self.assertEqual(
+            normalize_payee("RECURRING WITHDRAWAL DEBIT CARD MERCH. POST: VERIZON*448219 PAY FL"),
+            "VERIZON PAY FL",
+        )
+        self.assertEqual(
+            normalize_payee("2449216NV2X4S4H5G USAA INSURANCE PAYMENT WWW.USAA.COM TX"),
+            "USAA INSURANCE PAYMENT WWW.USAA.COM TX",
+        )
+        # Distinct cloud/standalone billing payees stay preserved
+        self.assertEqual(
+            normalize_payee("AMAZON WEB SERVICES AWS.AMAZON.CO WA"),
+            "AMAZON WEB SERVICES AWS.AMAZON.CO WA",
+        )
+        self.assertEqual(normalize_payee("APPLE.COM/BILL"), "APPLE.COM/BILL")
+        # Amazon Marketplace remains blocked from deterministic auto-approve
+        blocked, _ = is_auto_approve_blocked("AMAZON MARKETPLACE", "AMAZON MKTPL*CT7VI0QH3 AMZN.COM/BILL WA")
+        self.assertTrue(blocked)
+
+    def test_normalize_payee_collapses_franchise_and_store_numbers_and_google_one(self) -> None:
+        cases = [
+            # McDonald's franchise store IDs
+            ("MCDONALD'S F1638", "MCDONALD'S"),
+            ("MCDONALD'S F253", "MCDONALD'S"),
+            ("MCDONALD'S F11238", "MCDONALD'S"),
+            ("MCDONALD'S F24871", "MCDONALD'S"),
+            ("MCDONALD'S F1638 FALLS CHURCH VA", "MCDONALD'S"),
+            ("WITHDRAWAL DEBIT CARD MERCH. POST: MCDONALD'S F1638", "MCDONALD'S"),
+            # Retail / convenience / fast-food trailing 3-4 digit store numbers
+            ("WAWA 8662", "WAWA"),
+            ("WAWA 680", "WAWA"),
+            ("WAWA 8662 FAIRFAX VA", "WAWA"),
+            ("QDOBA 2350 WASHINGTON DC", "QDOBA"),
+            ("QDOBA 2350", "QDOBA"),
+            # Google One billing-cycle noise
+            ("GOOGLE GOOGLE*ONE 01M", "GOOGLE ONE"),
+            ("GOOGLE GOOGLE*ONE 04M", "GOOGLE ONE"),
+            ("GOOGLE ONE", "GOOGLE ONE"),
+            ("GOOGLE *ONE 12M", "GOOGLE ONE"),
+            # Guardrails: preserve 4-digit account last4s on transfers/accounts, checks, models, products, years
+            ("ONLINE TRANSFER TO PERSONAL CHK 4412", "ONLINE TRANSFER TO PERSONAL CHK 4412"),
+            ("DEPOSIT TRANSFER FROM SHARE 0481", "DEPOSIT TRANSFER FROM SHARE 0481"),
+            ("CHECK 1042", "CHECK 1042"),
+            ("MICROSOFT 365", "MICROSOFT 365"),
+            ("FORD F150", "FORD F150"),
+            ("AICPA DUES 2026", "AICPA DUES 2026"),
+            ("GOOGLE CLOUD", "GOOGLE CLOUD"),
+        ]
+        for raw, expected in cases:
+            norm = normalize_payee(raw)
+            self.assertEqual(norm, expected, f"normalize_payee({raw!r}) -> {norm!r}, expected {expected!r}")
+            # Strictly idempotent
+            self.assertEqual(
+                normalize_payee(norm),
+                norm,
+                f"normalize_payee is not idempotent for {raw!r} (first={norm!r}, second={normalize_payee(norm)!r})",
+            )
+
+    def test_insurance_and_rent_over_2500_do_not_trigger_tangible_asset_de_minimis_flag(self) -> None:
+        g_ins = detect_guardrails(
+            "2449216NV2X4S4H5G USAA INSURANCE PAYMENT WWW.USAA.COM TX",
+            "USAA INSURANCE PAYMENT WWW.USAA.COM TX",
+            -309107,
+        )
+        self.assertFalse(g_ins["de_minimis_flag"])
+        self.assertNotIn("de_minimis_2500_review", g_ins["flags"])
+
+        g_rent = detect_guardrails("ACH DEBIT OFFICE RENT PAYMENT", "OFFICE RENT PAYMENT", -320000)
+        self.assertFalse(g_rent["de_minimis_flag"])
+        self.assertNotIn("de_minimis_2500_review", g_rent["flags"])
+
+        # Equipment/hardware purchase > $2,500 STILL triggers de minimis review
+        g_equip = detect_guardrails("HOME DEPOT #0612", "HOME DEPOT", -309107)
+        self.assertTrue(g_equip["de_minimis_flag"])
+        self.assertIn("de_minimis_2500_review", g_equip["flags"])
+
     def test_auto_approve_blocklist(self) -> None:
         blocked_samples = [
             ("AMZN MKTP US", "AMZN MKTP US*1A2B3C"),
@@ -901,6 +1007,68 @@ class TestSmbIntake(unittest.TestCase):
         )
         self.assertFalse(res_cross["ready_for_draft_posting"])
         self.assertIn("cross_batch_duplicate", {e["type"] for e in res_cross["exceptions"]})
+
+    def test_14_p1_guardrails_tangible_assets_prepaid_and_normalize_payee_precision(self) -> None:
+        # 1. Fixed-asset / real-estate purchases must NOT be suppressed by tightened _NON_TANGIBLE_ASSET_PATTERNS
+        tangible_samples = [
+            "ACME CNC MACHINERY HARTFORD CT",
+            "PROGRESSIVE MACHINERY INC",
+            "NATIONWIDE TRAILER SALES",
+            "CATERPILLAR FINANCIAL LEASE PAYMENT",
+            "TITLE INSURANCE REAL ESTATE CLOSING",
+        ]
+        for desc in tangible_samples:
+            g = detect_guardrails(desc, normalize_payee(desc), -450000)
+            self.assertTrue(g["de_minimis_flag"], f"Expected de_minimis_flag=True for {desc!r}")
+            self.assertIn("de_minimis_2500_review", g["flags"], f"Missing de_minimis flag for {desc!r}")
+
+        # 2. Large (>$2,500) true insurance/rent payments keep de_minimis_flag=False
+        #    AND set auto_approve_blocked=True with prepaid_expense_review (§ 1.263(a)-4(f))
+        prepaid_samples = [
+            "THE HARTFORD COMMERCIAL POLICY",
+            "PROGRESSIVE INS COMMERCIAL AUTO",
+            "NATIONWIDE INS BUSINESS POLICY",
+            "ACH DEBIT OFFICE RENT PAYMENT",
+            "USAA INSURANCE PAYMENT WWW.USAA.COM TX",
+        ]
+        for desc in prepaid_samples:
+            g = detect_guardrails(desc, normalize_payee(desc), -320000)
+            self.assertFalse(g["de_minimis_flag"], f"Expected de_minimis_flag=False for {desc!r}")
+            self.assertTrue(g["auto_approve_blocked"], f"Expected auto_approve_blocked=True for {desc!r}")
+            self.assertIn("prepaid_expense_review", g["flags"], f"Expected prepaid_expense_review for {desc!r}")
+            self.assertIn("1.263(a)-4(f)", g["explanation"])
+
+        # 3. _STAR_ORDER_CODE_RE must NOT collapse <2-3 char processor> *<merchant> prefixes
+        self.assertEqual(normalize_payee("IN *24HRPLUMBING"), "IN *24HRPLUMBING")
+        self.assertEqual(normalize_payee("IN *360ELECTRIC"), "IN *360ELECTRIC")
+        self.assertEqual(normalize_payee("FSP*5STAR PLUMBING"), "FSP*5STAR PLUMBING")
+        self.assertNotEqual(normalize_payee("IN *24HRPLUMBING"), normalize_payee("IN *360ELECTRIC"))
+
+        # 4. _PRESERVE_TRAILING_NUM_RE keeps meaningful trailing numbers
+        preserved_cases = [
+            "VISA 4812",
+            "AMEX 9001",
+            "MASTERCARD 5512",
+            "DISCOVER 3344",
+            "SBA 4512",
+            "EIDL 7890",
+            "TRUCK 1042",
+            "PROPERTY 1020",
+            "1234 MAIN AVE 4500",
+            "1234 MAIN ST 4500",
+            "1234 OAK RD 4500",
+            "5678 SUNSET BLVD 4500",
+            "ZELLE 1234",
+            "BILLPAY 8842",
+        ]
+        for raw in preserved_cases:
+            self.assertEqual(normalize_payee(raw), raw, f"Expected trailing number preserved for {raw!r}")
+
+        # 5. Strict 2-pass idempotency on "QDOBA 2350 WASHINGTON DC 8662"
+        q1 = normalize_payee("QDOBA 2350 WASHINGTON DC 8662")
+        q2 = normalize_payee(q1)
+        self.assertEqual(q1, "QDOBA")
+        self.assertEqual(q2, "QDOBA")
 
 
 if __name__ == "__main__":

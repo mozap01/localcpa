@@ -598,6 +598,31 @@ SMB_DDL_STATEMENTS: Tuple[str, ...] = (
     CREATE INDEX IF NOT EXISTS idx_client_qa_bank_txn
     ON client_qa(bank_txn_id)
     """,
+    # 18. source_document_meta & source_document_tags (mutable Documents Vault sidecar;
+    #     keeps source_documents strictly append-only and avoids table name 'documents')
+    """
+    CREATE TABLE IF NOT EXISTS source_document_meta (
+        source_document_id INTEGER PRIMARY KEY REFERENCES source_documents(id),
+        doc_kind TEXT NOT NULL DEFAULT 'supporting_doc',
+        doc_label TEXT NOT NULL DEFAULT '',
+        display_title TEXT NOT NULL DEFAULT '',
+        note TEXT NOT NULL DEFAULT '',
+        updated_at TEXT NOT NULL
+    )
+    """,
+    """
+    CREATE TABLE IF NOT EXISTS source_document_tags (
+        source_document_id INTEGER NOT NULL REFERENCES source_documents(id),
+        tag TEXT NOT NULL,
+        is_auto INTEGER NOT NULL DEFAULT 0 CHECK (is_auto IN (0, 1)),
+        created_at TEXT NOT NULL,
+        PRIMARY KEY (source_document_id, tag)
+    )
+    """,
+    """
+    CREATE INDEX IF NOT EXISTS idx_source_document_tags_tag
+    ON source_document_tags(tag)
+    """,
 )
 
 
@@ -908,6 +933,17 @@ def has_client_qa_table(con: sqlite3.Connection) -> bool:
         ).fetchone()
         is not None
     )
+
+
+def has_source_document_tags_table(con: sqlite3.Connection) -> bool:
+    """Return True if `source_document_meta` and `source_document_tags` exist (strictly read-only)."""
+    names = {
+        r[0]
+        for r in con.execute(
+            "SELECT name FROM sqlite_master WHERE type='table' AND name IN ('source_document_meta', 'source_document_tags')"
+        ).fetchall()
+    }
+    return {"source_document_meta", "source_document_tags"}.issubset(names)
 
 
 def get_fiscal_year_meta(con: sqlite3.Connection) -> Dict[str, Any]:

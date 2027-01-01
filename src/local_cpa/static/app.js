@@ -14,6 +14,28 @@
     workspaces: [],
     workspaceDetail: null,
     queueData: null,
+    docsData: null,
+    docsQuery: "",
+    docsTag: "",
+    agentDecisionFilter: "all",
+    agentDecisionLimit: 12,
+    agentDecisionsExpanded: false,
+    agentDecisionCompact: false,
+    agentSelectedIdx: new Set(),
+    chuteExpandedManual: false,
+    briefCollapsed: false,
+    briefEditing: false,
+    clientSetupDismissed: {},
+    setupHeroMix: "business_only",
+    preferences: {
+      auto_classify_on_upload: true,
+      ai_speed_mode: "auto",
+      ai_strictness: "balanced",
+      upload_sound: true,
+      default_preparer: "cpa",
+      text_size: "normal",
+    },
+    appVersion: "",
     visibleGroups: [],
     selectedGroupIdx: 0,
     expandedGroups: new Set(),
@@ -34,6 +56,14 @@
     allowShutdown: false,
     nativeWindow: Boolean(nativeMeta && nativeMeta.content === "1"),
     llmReady: false,
+    llmCheckedOnce: false,
+    llmActiveModel: "",
+    llmActiveModelLabel: "",
+    llmServerNoModels: false,
+    llmServerNames: "",
+    localAiLifecycle: "",
+    localAiPercent: 0,
+    localAiErrorMsg: "",
     llmEndpoints: [],
     detectedModels: [],
     activeAskController: null,
@@ -265,17 +295,45 @@
     return sign * (whole * 100 + frac);
   }
 
+  let _bannerAutoHideTimer = null;
+
   function showBanner(msg, kind = "info") {
+    if (_bannerAutoHideTimer) {
+      clearTimeout(_bannerAutoHideTimer);
+      _bannerAutoHideTimer = null;
+    }
     ["global-banner", "agent-banner"].forEach((id) => {
       const el = $(id);
       if (!el) return;
-      el.className = "banner banner-" + kind + (id === "agent-banner" ? " mb-10" : "");
-      el.textContent = msg;
+      el.className = "banner banner-dismissible banner-" + kind + (id === "agent-banner" ? " mb-10" : "");
+      el.textContent = "";
+      const txt = document.createElement("span");
+      txt.className = "banner-text";
+      txt.textContent = msg;
+      const closeBtn = document.createElement("button");
+      closeBtn.type = "button";
+      closeBtn.className = "banner-close";
+      closeBtn.setAttribute("aria-label", "Dismiss message");
+      closeBtn.title = "Dismiss";
+      closeBtn.textContent = "×";
+      closeBtn.addEventListener("click", () => hideBanner());
+      el.appendChild(txt);
+      el.appendChild(closeBtn);
       el.classList.remove("hidden");
     });
+    if (kind === "ok" || kind === "info") {
+      _bannerAutoHideTimer = setTimeout(() => {
+        _bannerAutoHideTimer = null;
+        hideBanner();
+      }, 8000);
+    }
   }
 
   function hideBanner() {
+    if (_bannerAutoHideTimer) {
+      clearTimeout(_bannerAutoHideTimer);
+      _bannerAutoHideTimer = null;
+    }
     ["global-banner", "agent-banner"].forEach((id) => {
       const el = $(id);
       if (el) el.classList.add("hidden");
@@ -325,7 +383,11 @@
       const closedOrMenuDetails = active.closest("details");
       _modalReturnFocus = closedOrMenuDetails ? (closedOrMenuDetails.querySelector("summary") || active) : active;
     }
+    document.querySelectorAll(".modal-backdrop:not(.hidden)").forEach((other) => {
+      if (other !== el) other.classList.add("hidden");
+    });
     el.classList.remove("hidden");
+    document.body.classList.add("modal-open");
     const focusTarget = el.querySelector(".btn-close, [data-close-modal], button");
     if (focusTarget && typeof focusTarget.focus === "function") {
       focusTarget.focus();
@@ -335,6 +397,9 @@
   function closeModal(id, opts) {
     const el = $(id);
     if (el) el.classList.add("hidden");
+    if (!anyModalOpen()) {
+      document.body.classList.remove("modal-open");
+    }
     const skipRestoreFocus = opts === true || Boolean(opts && opts.skipRestoreFocus);
     const preserveReturnFocus = Boolean(opts && opts.preserveReturnFocus);
     if (skipRestoreFocus) {
@@ -352,7 +417,10 @@
     const openModals = document.querySelectorAll(".modal-backdrop:not(.hidden)");
     if (!openModals.length) return false;
     openModals[openModals.length - 1].classList.add("hidden");
-    if (!anyModalOpen()) restoreModalFocus();
+    if (!anyModalOpen()) {
+      document.body.classList.remove("modal-open");
+      restoreModalFocus();
+    }
     return true;
   }
 
@@ -554,10 +622,12 @@
     return '<span class="' + pair[1] + '">' + esc(pair[0]) + "</span>";
   }
 
-  function accountOptionsHtml(selectedCode) {
+  function accountOptionsHtml(selectedCode, excludeCodes) {
     const accts = (STATE.workspaceDetail && STATE.workspaceDetail.accounts) || [];
+    const skip = excludeCodes instanceof Set ? excludeCodes : new Set(Array.isArray(excludeCodes) ? excludeCodes : []);
     let html = '<option value="">-- Select GL Account --</option>';
     accts.forEach((a) => {
+      if (skip.has(a.code) && a.code !== selectedCode) return;
       const sel = a.code === selectedCode ? " selected" : "";
       const tag = a.tax_line && a.tax_line !== "NONE_balance_sheet" ? " [" + a.tax_line + "]" : "";
       html += '<option value="' + esc(a.code) + '"' + sel + ">" + esc(a.code + " · " + a.name + tag) + "</option>";
@@ -643,6 +713,11 @@
     STATE.activeSlug = nextSlug;
     try {
       sessionStorage.setItem("local_cpa_active_slug", STATE.activeSlug);
+      if (STATE.activeSlug) {
+        localStorage.setItem("local_cpa_active_slug", STATE.activeSlug);
+      } else {
+        localStorage.removeItem("local_cpa_active_slug");
+      }
     } catch (_e) {
       // Ignore storage errors in strict browser modes
     }
@@ -657,10 +732,20 @@
       }
       STATE.askRequestToken = (STATE.askRequestToken || 0) + 1;
       STATE.selectedAgentFile = null;
+      STATE.selectedAgentFiles = [];
+      STATE.agentDecisionFilter = "all";
+      STATE.agentDecisionLimit = 12;
+      STATE.agentSelectedIdx = new Set();
+      STATE.chuteExpandedManual = false;
+      STATE.briefCollapsed = false;
+      STATE.briefEditing = false;
+      STATE.docsData = null;
+      STATE.docsQuery = "";
+      STATE.docsTag = "";
       if ($("ag-opening")) $("ag-opening").value = "";
       if ($("ag-closing")) $("ag-closing").value = "";
       if ($("ag-file-input")) $("ag-file-input").value = "";
-      if ($("ag-file-label")) $("ag-file-label").textContent = "Click or drop a Chase, BofA, Amex, Wells Fargo CSV or PDF";
+      if ($("ag-file-label")) $("ag-file-label").textContent = "Auto-sorts Checking & Card statements · $0.00 tie-outs · Auto-files supporting tax, insurance & mortgage PDFs";
       ["ag-import-result", "ag-decision-banner", "ag-packet-result", "agent-banner", "ag-ask-output"].forEach((id) => {
         const el = $(id);
         if (el) {
@@ -669,7 +754,7 @@
         }
       });
       if ($("ag-btn-download-packet")) $("ag-btn-download-packet").classList.add("hidden");
-      if ($("agent-import-card")) $("agent-import-card").classList.add("hidden");
+      if ($("agent-import-card")) $("agent-import-card").classList.remove("hidden");
     }
     STATE.workspaceDetail = null;
     STATE.queueData = null;
@@ -874,6 +959,9 @@
       renderReviewQueue();
       if (typeof loadReceiptsAndMatches === "function") {
         await loadReceiptsAndMatches();
+      }
+      if (typeof refreshDocumentsVault === "function") {
+        await refreshDocumentsVault();
       }
     } catch (err) {
       setInlineError("queue-action-error", "Failed to load review queue: " + err.message);
@@ -2169,6 +2257,174 @@
     bar.classList.remove("hidden");
   }
 
+  const LLM_HEARTBEAT_INTERVAL_MS = 25000;
+  const LLM_FOCUS_COOLDOWN_MS = 5000;
+  let _llmProbeInFlight = null;
+  let _lastLlmProbeAt = 0;
+  let _llmHeartbeatTimer = null;
+
+  function _setLlmFieldIfNotUserEdited(id, nextVal) {
+    const el = $(id);
+    if (!el || !nextVal) return;
+    if (document.activeElement === el) return;
+    if (el.dataset.userEdited === "1" && el.value.trim()) return;
+    el.value = nextVal;
+  }
+
+  function renderSetupActiveConnectionCard() {
+    const activeCard = $("setup-active-connection-card");
+    const setupCard = $("setup-offline-ai-card");
+    const toggleBtn = $("btn-setup-toggle-installer");
+    if (!activeCard) return;
+
+    const endpoints = Array.isArray(STATE.llmEndpoints) ? STATE.llmEndpoints : [];
+    const activeEp = endpoints.find((e) => e.models && e.models.length) || null;
+    const rawModel = ($("llm-model") && $("llm-model").value ? $("llm-model").value : "").trim()
+      || (activeEp && activeEp.models && activeEp.models[0]) || "";
+    const rawUrl = ($("llm-url") && $("llm-url").value ? $("llm-url").value : "").trim()
+      || (activeEp && activeEp.base_url) || "";
+    const isConnected = Boolean(STATE.llmReady && rawModel);
+
+    if (!isConnected) {
+      activeCard.classList.add("hidden");
+      if (setupCard) setupCard.classList.remove("hidden");
+      return;
+    }
+
+    const niceLabel = friendlyModelLabel(rawModel);
+    if ($("setup-active-model-title")) $("setup-active-model-title").textContent = niceLabel;
+    if ($("setup-active-model-id")) $("setup-active-model-id").textContent = rawModel;
+    if ($("setup-active-endpoint")) {
+      const epName = activeEp && activeEp.name ? activeEp.name + " · " : "";
+      $("setup-active-endpoint").textContent = epName + (rawUrl || "http://127.0.0.1:18090/v1");
+    }
+    if ($("setup-active-features")) {
+      const feats = ["Payee Suggestions", "Read-Only Ask", "Vision PDF/Receipt OCR"];
+      if (STATE.voiceReady) feats.push("Offline Voice Notes");
+      $("setup-active-features").textContent = feats.join(" · ");
+    }
+    const allEl = $("setup-active-all-endpoints");
+    if (allEl) {
+      const readyServers = endpoints.filter((e) => e.status === "online");
+      if (readyServers.length > 1) {
+        allEl.textContent = "Detected local servers: " + readyServers.map((e) =>
+          e.name + " (" + ((e.models && e.models.length) ? e.models.length + " model" + (e.models.length === 1 ? "" : "s") : "0 models") + ")"
+        ).join(" · ");
+        allEl.classList.remove("hidden");
+      } else {
+        allEl.classList.add("hidden");
+      }
+    }
+
+    activeCard.classList.remove("hidden");
+    if (setupCard && !STATE.setupShowInstaller) {
+      setupCard.classList.add("hidden");
+    } else if (setupCard) {
+      setupCard.classList.remove("hidden");
+    }
+    if (toggleBtn) {
+      toggleBtn.textContent = STATE.setupShowInstaller ? "Hide Model Installer" : "Change / Install Model";
+    }
+  }
+
+  function syncAiStatusIndicator() {
+    const pill = $("pill-ai-status");
+    const topbar = document.querySelector(".topbar");
+    const isReady = Boolean(STATE.llmReady);
+    const hasVoice = Boolean(STATE.voiceReady);
+    const lifecycle = String(STATE.localAiLifecycle || "");
+    const isAutoStarting = Boolean(
+      typeof _lastLocalAiSnapshot !== "undefined" &&
+      _lastLocalAiSnapshot &&
+      _lastLocalAiSnapshot.auto_start_ready &&
+      typeof _autoStartTriggered !== "undefined" &&
+      _autoStartTriggered &&
+      !isReady &&
+      lifecycle !== "error" &&
+      lifecycle !== "stopped"
+    );
+    const isStartingOrDownloading =
+      lifecycle === "starting" || lifecycle === "downloading" || isAutoStarting;
+
+    let mode = "off";
+    let label = "Local AI: Off";
+    let title = "Local AI is off — Exact Math Mode works 100% without AI. Click to turn on Private Offline AI or Voice Notes.";
+    let pillClass = "pill pill-ai-status pill-ai-off pill-btn";
+
+    if (isReady) {
+      mode = "online";
+      label = "Local AI: Online";
+      pillClass = "pill pill-ok pill-btn pill-live pill-ai-status pill-ai-online";
+      const nice = STATE.llmActiveModelLabel || "Local AI";
+      const raw = STATE.llmActiveModel ? " (" + STATE.llmActiveModel + ")" : "";
+      const voiceSuffix = hasVoice ? " · Offline Voice Notes also online." : "";
+      title = nice + raw + " — Local AI online on this computer (zero uploads)." + voiceSuffix + " Click to manage Offline AI & Voice Notes.";
+    } else if (isStartingOrDownloading) {
+      mode = "connecting";
+      if (lifecycle === "downloading") {
+        const pct = Math.max(0, Math.min(100, Math.round(Number(STATE.localAiPercent || 0))));
+        label = pct > 0 ? "Local AI: Installing " + pct + "%" : "Local AI: Installing…";
+        title = "Downloading Private Offline AI (" + pct + "%) on this computer. Click to view progress.";
+      } else {
+        label = "Local AI: Starting…";
+        title = "Starting Private Offline AI on this computer — live in a few seconds. Click to view status.";
+      }
+      pillClass = "pill pill-warn pill-btn pill-ai-status pill-ai-connecting";
+    } else if (!STATE.llmCheckedOnce) {
+      mode = "connecting";
+      label = "Local AI: Checking…";
+      title = "Checking for a local AI engine on this computer... Click to configure Offline AI & Voice Notes.";
+      pillClass = "pill pill-warn pill-btn pill-ai-status pill-ai-connecting";
+    } else if (hasVoice) {
+      mode = "voice";
+      label = "Local Voice: Online";
+      pillClass = "pill pill-ok pill-btn pill-live pill-ai-status pill-ai-voice";
+      title = "Offline Voice Notes online on this computer (chat LLM is off). Click to manage Offline AI & Voice Notes.";
+    } else {
+      mode = "off";
+      label = "Local AI: Off";
+      pillClass = "pill pill-ai-status pill-ai-off pill-btn";
+      if (STATE.llmServerNoModels) {
+        title = "Local AI server detected (" + (STATE.llmServerNames || "localhost") + ") with 0 models loaded. Click to finish 1-click Offline AI setup.";
+      } else if (lifecycle === "error" && STATE.localAiErrorMsg) {
+        title = "Local AI could not start (" + STATE.localAiErrorMsg + "). Click to retry or check Setup & Connections.";
+      }
+    }
+
+    if (pill) {
+      pill.className = pillClass;
+      pill.textContent = label;
+      pill.title = title;
+      pill.setAttribute("data-ai-state", mode);
+      pill.setAttribute("aria-label", label + " — open Offline AI settings");
+    }
+    if (topbar) {
+      topbar.setAttribute("data-ai-state", mode);
+    }
+    renderSetupActiveConnectionCard();
+  }
+
+  function startLlmHeartbeat() {
+    if (_llmHeartbeatTimer) return;
+    _llmHeartbeatTimer = setInterval(() => {
+      if (document.visibilityState !== "visible") return;
+      if (Date.now() - _lastLlmProbeAt < LLM_HEARTBEAT_INTERVAL_MS - 2000) return;
+      detectLlms({ background: true });
+    }, LLM_HEARTBEAT_INTERVAL_MS);
+
+    document.addEventListener("visibilitychange", () => {
+      if (document.visibilityState === "visible" && Date.now() - _lastLlmProbeAt >= LLM_FOCUS_COOLDOWN_MS) {
+        detectLlms({ background: true });
+      }
+    });
+
+    window.addEventListener("focus", () => {
+      if (document.visibilityState === "visible" && Date.now() - _lastLlmProbeAt >= LLM_FOCUS_COOLDOWN_MS) {
+        detectLlms({ background: true });
+      }
+    });
+  }
+
   function applyLocalAiAvailability(ready) {
     const isReady = Boolean(ready);
     const hasVoice = Boolean(STATE.voiceReady);
@@ -2194,20 +2450,7 @@
         emptyBtn.textContent = nextText;
       }
     }
-    const pill = $("pill-ai-status");
-    if (pill) {
-      const showAiPill = isReady || hasVoice;
-      if (!showAiPill) {
-        pill.className = "pill pill-ai-cta pill-btn hidden";
-        pill.textContent = "Offline AI";
-      } else if (!isReady && hasVoice) {
-        pill.className = "pill pill-ok pill-btn";
-        pill.textContent = "Offline Voice: Ready";
-        pill.title = "Offline Voice Notes active — click to manage Offline AI & Voice Notes";
-      } else {
-        pill.classList.remove("hidden");
-      }
-    }
+    syncAiStatusIndicator();
     const askInp = $("ag-ask-input");
     if (askInp) {
       askInp.disabled = !(isReady || hasVoice);
@@ -2215,10 +2458,13 @@
         ? "Speak or upload a voice memo above to transcribe an editable draft..."
         : "Ask about profit, 1099s, or flagged transactions...";
     }
-    ["ag-ask-send", "ag-btn-ai-classify"].forEach((id) => {
+    ["ag-ask-send", "ag-btn-ai-classify", "ag-btn-brief-generate"].forEach((id) => {
       const el = $(id);
       if (el) el.disabled = !isReady;
     });
+    if (STATE.queueData && typeof _syncDecisionHeaderCTAs === "function") {
+      _syncDecisionHeaderCTAs();
+    }
     const aiClassifyEl = $("ag-btn-ai-classify");
     if (aiClassifyEl) {
       aiClassifyEl.title = isReady
@@ -2228,68 +2474,112 @@
     document.querySelectorAll(".ag-chip").forEach((chip) => {
       chip.disabled = !isReady;
     });
+    if (typeof renderClientWriteupBrief === "function") {
+      renderClientWriteupBrief();
+    }
   }
 
-  async function detectLlms() {
-    try {
-      const res = await api("/api/llms");
-      const endpoints = res.endpoints || [];
-      STATE.llmEndpoints = endpoints;
-      const el = $("llm-detected");
-      const pill = $("pill-ai-status");
-
-      // Collect all unique installed models across endpoints
-      const allModels = [];
-      const seen = new Set();
-      endpoints.forEach((ep) => {
-        (ep.models || []).forEach((m) => {
-          const clean = String(m || "").trim();
-          if (clean && !seen.has(clean)) {
-            seen.add(clean);
-            allModels.push(clean);
-          }
-        });
-      });
-      STATE.detectedModels = allModels;
-
-      const datalist = $("detected-llm-models");
-      if (datalist) {
-        datalist.innerHTML = allModels.map((m) => '<option value="' + esc(m) + '"></option>').join("");
+  async function detectLlms(opts) {
+    const background = Boolean(opts && opts.background);
+    if (_llmProbeInFlight) {
+      if (background) return _llmProbeInFlight;
+      try {
+        await _llmProbeInFlight;
+      } catch (_e) {
+        /* ignore */
       }
+    }
+    const run = (async () => {
+      _lastLlmProbeAt = Date.now();
+      try {
+        const res = await api("/api/llms");
+        const endpoints = res.endpoints || [];
+        STATE.llmEndpoints = endpoints;
+        STATE.llmCheckedOnce = true;
+        const el = $("llm-detected");
 
-      if (endpoints.length) {
-        const epWithModels = endpoints.find((e) => e.models && e.models.length) || endpoints[0];
-        $("llm-url").value = epWithModels.base_url;
-        $("classify-llm-url").value = epWithModels.base_url;
+        // Collect all unique installed models across endpoints
+        const allModels = [];
+        const seen = new Set();
+        endpoints.forEach((ep) => {
+          (ep.models || []).forEach((m) => {
+            const clean = String(m || "").trim();
+            if (clean && !seen.has(clean)) {
+              seen.add(clean);
+              allModels.push(clean);
+            }
+          });
+        });
+        STATE.detectedModels = allModels;
 
-        const bestModel = pickPreferredModel(epWithModels.models || allModels);
-        if (bestModel) {
-          $("llm-model").value = bestModel;
-          $("classify-llm-model").value = bestModel;
-          const niceLabel = friendlyModelLabel(bestModel);
-          el.innerHTML =
-            '<span class="badge-ok">OFFLINE AI READY · ' + esc(niceLabel) + "</span> " +
-            '<span class="hint">Running privately on this computer (zero uploads).</span>';
-          pill.className = "pill pill-ok pill-btn";
-          pill.textContent = "Offline AI: Ready";
-          pill.title = niceLabel + " (" + bestModel + ") — click to manage Offline AI & Voice Notes";
-          renderOnboardingBar("ready");
-          applyLocalAiAvailability(true);
+        const datalist = $("detected-llm-models");
+        if (datalist) {
+          datalist.innerHTML = allModels.map((m) => '<option value="' + esc(m) + '"></option>').join("");
+        }
+
+        if (endpoints.length) {
+          const epWithModels = endpoints.find((e) => e.models && e.models.length) || endpoints[0];
+          const isLanEp = Boolean(epWithModels && (epWithModels.is_lan || epWithModels.allow_private_lan));
+          _setLlmFieldIfNotUserEdited("llm-url", epWithModels.base_url);
+          _setLlmFieldIfNotUserEdited("classify-llm-url", epWithModels.base_url);
+          if ($("classify-allow-lan")) $("classify-allow-lan").checked = isLanEp;
+
+          const bestModel = pickPreferredModel(epWithModels.models || allModels);
+          if (bestModel) {
+            _setLlmFieldIfNotUserEdited("llm-model", bestModel);
+            _setLlmFieldIfNotUserEdited("classify-llm-model", bestModel);
+            const niceLabel = friendlyModelLabel(bestModel);
+            STATE.llmActiveModel = bestModel;
+            STATE.llmActiveModelLabel = niceLabel;
+            STATE.llmServerNoModels = false;
+            STATE.llmServerNames = "";
+            if (el) {
+              el.innerHTML =
+                '<span class="badge-ok">OFFLINE AI READY · ' + esc(niceLabel) + "</span> " +
+                '<span class="hint">' + (isLanEp ? "Running privately on your Office LAN GPU server (zero cloud uploads)." : "Running privately on this computer (zero uploads).") + "</span>";
+            }
+            renderOnboardingBar("ready");
+            applyLocalAiAvailability(true);
+          } else {
+            const names = endpoints.map((e) => e.name).join(", ");
+            STATE.llmActiveModel = "";
+            STATE.llmActiveModelLabel = "";
+            STATE.llmServerNoModels = true;
+            STATE.llmServerNames = names;
+            if (el) {
+              el.innerHTML =
+                '<span class="badge-info">SERVER DETECTED (0 MODELS): ' + esc(names) + "</span> " +
+                '<span class="hint">Click Setup &amp; Connections above to finish 1-click Offline AI setup.</span>';
+            }
+            renderOnboardingBar("ollama_no_models");
+            applyLocalAiAvailability(false);
+          }
         } else {
-          const names = endpoints.map((e) => e.name).join(", ");
-          el.innerHTML =
-            '<span class="badge-info">SERVER DETECTED (0 MODELS): ' + esc(names) + "</span> " +
-            '<span class="hint">Click Setup &amp; Connections above to finish 1-click Offline AI setup.</span>';
-          renderOnboardingBar("ollama_no_models");
+          STATE.llmActiveModel = "";
+          STATE.llmActiveModelLabel = "";
+          STATE.llmServerNoModels = false;
+          STATE.llmServerNames = "";
+          if (el) {
+            el.textContent = "No local AI detected on this computer yet (Exact Math Mode works 100% without AI).";
+          }
+          renderOnboardingBar("offline");
           applyLocalAiAvailability(false);
         }
-      } else {
-        el.textContent = "No local AI detected on this computer yet (Exact Math Mode works 100% without AI).";
-        renderOnboardingBar("offline");
+      } catch (_err) {
+        STATE.llmCheckedOnce = true;
+        STATE.llmActiveModel = "";
+        STATE.llmActiveModelLabel = "";
+        STATE.llmServerNoModels = false;
         applyLocalAiAvailability(false);
       }
-    } catch (_err) {
-      applyLocalAiAvailability(false);
+    })();
+    _llmProbeInFlight = run;
+    try {
+      return await run;
+    } finally {
+      if (_llmProbeInFlight === run) {
+        _llmProbeInFlight = null;
+      }
     }
   }
 
@@ -2378,6 +2668,519 @@
   }
 
   // ==================== EVENT WIRING ====================
+
+  function appendPdfVisionParams(params) {
+    const llmUrl = ($("llm-url") && $("llm-url").value ? $("llm-url").value : "").trim();
+    const llmModel = ($("llm-model") && $("llm-model").value ? $("llm-model").value : "").trim();
+    if (llmUrl && llmModel) {
+      params.set("vision_fallback", "1");
+      params.set("vision_url", llmUrl);
+      params.set("vision_model", llmModel);
+    }
+  }
+
+  function classifyImportError(msg) {
+    const low = String(msg || "").toLowerCase();
+    if (
+      low.includes("not a bank or credit-card") ||
+      low.includes("not a transaction history export") ||
+      low.includes("supporting workpaper")
+    ) {
+      return { kind: "doc", badge: "SUPPORTING DOC", cls: "batch-badge-muted" };
+    }
+    if (low.includes("is a credit card statement") || low.includes("identity mismatch")) {
+      return { kind: "mismatch", badge: "WRONG ACCOUNT", cls: "batch-badge-warn" };
+    }
+    return { kind: "err", badge: "FAILED", cls: "batch-badge-err" };
+  }
+
+  let _chuteAudioCtx = null;
+
+  function playChuteSound(kind) {
+    if (STATE.preferences && STATE.preferences.upload_sound === false) return;
+    try {
+      const AC = window.AudioContext || window.webkitAudioContext;
+      if (!AC) return;
+      if (!_chuteAudioCtx) _chuteAudioCtx = new AC();
+      if (_chuteAudioCtx.state === "suspended") {
+        _chuteAudioCtx.resume().catch(() => {});
+      }
+      const now = _chuteAudioCtx.currentTime;
+      function tone(freq, offset, dur, peak, type) {
+        const osc = _chuteAudioCtx.createOscillator();
+        const g = _chuteAudioCtx.createGain();
+        osc.type = type || "sine";
+        osc.frequency.setValueAtTime(freq, now + offset);
+        g.gain.setValueAtTime(0.0001, now + offset);
+        g.gain.exponentialRampToValueAtTime(peak, now + offset + 0.01);
+        g.gain.exponentialRampToValueAtTime(0.0001, now + offset + dur);
+        osc.connect(g);
+        g.connect(_chuteAudioCtx.destination);
+        osc.start(now + offset);
+        osc.stop(now + offset + dur + 0.02);
+      }
+      if (kind === "ok") {
+        tone(1046.5, 0, 0.15, 0.065, "sine");
+        tone(1567.98, 0.02, 0.13, 0.028, "triangle");
+      } else if (kind === "done") {
+        tone(523.25, 0.0, 0.2, 0.06, "sine");
+        tone(659.25, 0.075, 0.22, 0.06, "sine");
+        tone(783.99, 0.15, 0.32, 0.075, "sine");
+      } else if (kind === "skip") {
+        tone(440.0, 0, 0.065, 0.022, "sine");
+      } else if (kind === "err") {
+        tone(311.13, 0, 0.13, 0.048, "triangle");
+        tone(261.63, 0.08, 0.17, 0.044, "triangle");
+      }
+    } catch (_e) {
+      // Ignore audio restrictions in headless/muted environments
+    }
+  }
+
+  function batchStatusIconHtml(status) {
+    if (status === "ok" || status === "filed") {
+      return '<span class="batch-status-icon batch-icon-ok" aria-label="Loaded"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3.2 8.4l3.1 3.1 6.5-6.6"/></svg></span>';
+    }
+    if (status === "variance" || status === "mismatch") {
+      return '<span class="batch-status-icon batch-icon-warn" aria-label="Needs review"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 4.2v4.5M8 11.6v.4"/></svg></span>';
+    }
+    if (status === "doc") {
+      return '<span class="batch-status-icon batch-icon-skip" aria-label="Skipped"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4.5 8h7"/></svg></span>';
+    }
+    if (status === "err") {
+      return '<span class="batch-status-icon batch-icon-err" aria-label="Failed"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4.5 4.5l7 7M11.5 4.5l-7 7"/></svg></span>';
+    }
+    if (status === "loading") {
+      return '<span class="batch-status-icon batch-icon-loading" aria-label="Loading"></span>';
+    }
+    return '<span class="batch-status-icon batch-icon-pending" aria-label="Queued"></span>';
+  }
+
+  function renderBatchRowHtml(it) {
+    const routedTag = it.routedLabel
+      ? '<span class="batch-routed-tag">→ ' + esc(it.routedLabel) + "</span>"
+      : "";
+    const rowExtra = it.status === "loading"
+      ? " batch-import-row-loading"
+      : (it.status === "pending" ? " batch-import-row-pending" : "");
+    return (
+      '<div class="batch-import-row' + rowExtra + '">' +
+        '<div class="batch-import-row-head">' +
+          batchStatusIconHtml(it.status) +
+          '<span class="batch-badge ' + esc(it.badgeCls) + '">' + esc(it.badge) + "</span>" +
+          '<span class="batch-import-file">' + esc(it.filename) + "</span>" +
+          routedTag +
+        "</div>" +
+        (it.detail ? '<div class="batch-import-detail">' + esc(it.detail) + "</div>" : "") +
+      "</div>"
+    );
+  }
+
+  function renderLiveBatchProgress(el, items, doneCount, opts) {
+    const total = items.length;
+    const loadedNow = items.filter((it) => it.status === "ok" || it.status === "variance").length;
+    const filedNow = items.filter((it) => it.status === "filed").length;
+    const skippedNow = items.filter((it) => it.status === "doc").length;
+    const failedNow = items.filter((it) => it.status === "err" || it.status === "mismatch").length;
+    el.className = (opts && opts.baseClass ? opts.baseClass + " " : "banner mt-10 ") + "banner-info";
+    const summary =
+      "Processing " + Math.min(doneCount + 1, total) + " of " + total + " files…" +
+      " (" + loadedNow + " loaded" +
+      (filedNow ? ", " + filedNow + " filed in Documents" : "") +
+      (skippedNow ? ", " + skippedNow + " skipped" : "") +
+      (failedNow ? ", " + failedNow + " failed" : "") + ")";
+    el.innerHTML =
+      '<div class="batch-import-head">' +
+        '<div class="batch-import-summary">' + esc(summary) + "</div>" +
+      "</div>" +
+      '<progress class="batch-progress" value="' + esc(doneCount) + '" max="' + esc(total) + '"></progress>' +
+      '<div class="batch-groups"><div class="batch-import-list">' +
+        items.map(renderBatchRowHtml).join("") +
+      "</div></div>";
+    el.classList.remove("hidden");
+  }
+
+  function renderBatchImportSummary(el, items, opts) {
+    const totalFiles = items.length;
+    const imported = items.filter((it) => it.status === "ok" || it.status === "variance");
+    const tied = items.filter((it) => it.status === "ok" && it.tied);
+    const variances = items.filter((it) => it.status === "variance");
+    const filedDocs = items.filter((it) => it.status === "filed");
+    const supporting = items.filter((it) => it.status === "doc");
+    const failed = items.filter((it) => it.status === "err" || it.status === "mismatch");
+    const totalTxns = imported.reduce((acc, it) => acc + Number(it.rows || 0), 0);
+    const totalDups = imported.reduce((acc, it) => acc + Number(it.dups || 0), 0);
+    const totalPaired = imported.reduce((acc, it) => acc + Number(it.paired || 0), 0);
+
+    let bannerKind = "banner-ok";
+    if (failed.length && !imported.length && !filedDocs.length && !supporting.length) {
+      bannerKind = "banner-err";
+    } else if (failed.length || variances.length) {
+      bannerKind = "banner-warn";
+    } else if (!imported.length && !filedDocs.length && supporting.length) {
+      bannerKind = "banner-info";
+    }
+    el.className = (opts && opts.baseClass ? opts.baseClass + " " : "banner mt-10 ") + bannerKind;
+
+    const summaryParts = [];
+    if (imported.length || !filedDocs.length) {
+      summaryParts.push(
+        imported.length + " Loaded (" + totalTxns + " txns" + (tied.length ? ", " + tied.length + " tied $0.00" : "") + ")"
+      );
+    }
+    if (filedDocs.length) summaryParts.push(filedDocs.length + " Filed in Documents");
+    if (totalDups) summaryParts.push(totalDups + " dups skipped");
+    if (variances.length) summaryParts.push(variances.length + " with variance");
+    if (supporting.length) summaryParts.push(supporting.length + " Skipped (not statements)");
+    if (failed.length) summaryParts.push(failed.length + " Failed");
+    if (totalPaired) summaryParts.push(totalPaired + " paired transfers");
+
+    const groupsHtml = [];
+    if (imported.length) {
+      groupsHtml.push(
+        '<div class="batch-group">' +
+          '<div class="batch-group-title batch-group-title-ok">Loaded (' + imported.length + " of " + totalFiles + ")</div>" +
+          '<div class="batch-import-list">' + imported.map(renderBatchRowHtml).join("") + "</div>" +
+        "</div>"
+      );
+    }
+    if (filedDocs.length) {
+      groupsHtml.push(
+        '<div class="batch-group">' +
+          '<div class="batch-group-title batch-group-title-info">Filed in Documents (' + filedDocs.length + ")</div>" +
+          '<div class="batch-import-list">' + filedDocs.map(renderBatchRowHtml).join("") + "</div>" +
+        "</div>"
+      );
+    }
+    if (supporting.length) {
+      groupsHtml.push(
+        '<div class="batch-group">' +
+          '<div class="batch-group-title">Skipped — Not a Bank Statement (' + supporting.length + ")</div>" +
+          '<div class="batch-import-list">' + supporting.map(renderBatchRowHtml).join("") + "</div>" +
+        "</div>"
+      );
+    }
+    if (failed.length) {
+      groupsHtml.push(
+        '<div class="batch-group">' +
+          '<div class="batch-group-title batch-group-title-err">Could Not Load (' + failed.length + ")</div>" +
+          '<div class="batch-import-list">' + failed.map(renderBatchRowHtml).join("") + "</div>" +
+        "</div>"
+      );
+    }
+
+    let nextStepHtml = "";
+    if (totalTxns > 0) {
+      let nextStepText = "";
+      if (opts && opts.autoClassifyRunning) {
+        nextStepText = "Local AI is sorting your payees now\u2026";
+      } else if (STATE.llmReady) {
+        nextStepText = "Next: click Suggest with Local AI below to sort your payees.";
+      } else {
+        nextStepText = "Next: review and approve the payee cards below, or turn on Private Offline AI in Setup & Connections.";
+      }
+      nextStepHtml = '<div class="batch-next-step">' + esc(nextStepText) + "</div>";
+    }
+
+    el.innerHTML =
+      '<div class="batch-import-head">' +
+        '<div class="batch-import-summary">' + esc(summaryParts.join(" · ")) + "</div>" +
+        '<button type="button" class="btn-pop-sec batch-clear-btn" data-clear-import-result="1">Clear</button>' +
+      "</div>" +
+      nextStepHtml +
+      '<div class="batch-groups">' + groupsHtml.join("") + "</div>";
+    el.classList.remove("hidden");
+  }
+
+  // ==================== DOCUMENTS VAULT ====================
+
+  function updateDocumentCountBadges(totalCount) {
+    const num = Number(totalCount || 0);
+    const agEl = $("ag-docs-count");
+    if (agEl) agEl.textContent = String(num);
+    const clEl = $("classic-docs-count");
+    if (clEl) clEl.textContent = String(num);
+  }
+
+  async function downloadWorkspaceDocument(docId, filename) {
+    if (!STATE.activeSlug || !docId) return;
+    const url =
+      "/api/smb/documents/file?slug=" +
+      encodeURIComponent(STATE.activeSlug) +
+      "&document_id=" +
+      encodeURIComponent(docId);
+    const resp = await fetch(url, {
+      headers: { "X-LocalCPA-Token": SESSION_TOKEN },
+    });
+    if (!resp.ok) {
+      throw new Error("Could not download document (" + resp.status + ")");
+    }
+    const blob = await resp.blob();
+    await saveBlobFile(blob, filename || ("document_" + docId));
+  }
+
+  function docTieOutBadgeHtml(doc) {
+    const st = String(doc.tie_out_status || "supporting");
+    if (st === "tied") {
+      return '<span class="batch-badge batch-badge-ok">' + esc(doc.tie_out_label || "$0.00 Tie-Out") + "</span>";
+    }
+    if (st === "variance") {
+      return '<span class="batch-badge batch-badge-warn">' + esc(doc.tie_out_label || "Variance") + "</span>";
+    }
+    if (st === "preview") {
+      return '<span class="batch-badge batch-badge-muted">' + esc(doc.tie_out_label || "Preview") + "</span>";
+    }
+    return '<span class="batch-badge batch-badge-info">' + esc(doc.tie_out_label || "Supporting Doc") + "</span>";
+  }
+
+  function renderDocumentsVaultBodyHtml(data) {
+    const docs = (data && data.documents) || [];
+    const avail = (data && data.available_tags) || [];
+    const total = Number((data && data.total_count) || 0);
+    const activeTag = String(STATE.docsTag || "");
+
+    const pillHtml = [
+      '<button type="button" class="doc-filter-pill' + (activeTag === "" ? " active" : "") + '" data-doc-filter-tag="">' +
+        'All <span class="doc-filter-pill-count">(' + esc(total) + ")</span>" +
+      "</button>",
+    ];
+    avail.forEach((t) => {
+      const isAct = activeTag === t.tag;
+      pillHtml.push(
+        '<button type="button" class="doc-filter-pill' + (isAct ? " active" : "") + '" data-doc-filter-tag="' + esc(t.tag) + '">' +
+          esc(t.label || t.tag) + ' <span class="doc-filter-pill-count">(' + esc(t.count) + ")</span>" +
+        "</button>"
+      );
+    });
+
+    let listHtml = "";
+    if (!docs.length) {
+      if (total === 0) {
+        listHtml =
+          '<div class="banner banner-info">No uploaded documents yet. Drop bank statements, credit card PDFs, CSVs, insurance policies, mortgage statements, or tax forms into Add Files Here — everything is indexed locally with 0600 permissions.</div>';
+      } else {
+        listHtml = '<div class="banner banner-info">No documents match your current search or tag filter.</div>';
+      }
+    } else {
+      listHtml = docs.map((d) => {
+        const upDate = String(d.uploaded_at || "").slice(0, 10);
+        const sizeLabel = formatByteSize(d.byte_size || 0);
+        const shaShort = String(d.sha256_prefix || String(d.sha256 || "").slice(0, 12));
+        const acctLabel = d.linked_account && d.linked_account.label
+          ? '<span class="doc-vault-acct">' + esc(d.linked_account.label) + "</span>"
+          : "";
+        const rowCntLabel = d.row_count != null
+          ? "<span>" + esc(d.row_count) + (Number(d.row_count) === 1 ? " row" : " rows") + "</span>"
+          : "";
+        const tagsHtml = (d.tags || []).map((tg) => (
+          '<span class="doc-tag-chip">' +
+            "<span>" + esc(tg) + "</span>" +
+            '<button type="button" class="doc-tag-remove" data-doc-remove-tag="' + esc(tg) + '" data-doc-id="' + esc(d.id) + '" aria-label="Remove tag ' + esc(tg) + '" title="Remove tag">×</button>' +
+          "</span>"
+        )).join("");
+
+        return (
+          '<div class="doc-vault-row" data-doc-row-id="' + esc(d.id) + '">' +
+            '<div class="doc-vault-row-top">' +
+              '<div class="doc-vault-title-wrap">' +
+                '<div class="doc-vault-title">' + esc(d.display_title || d.filename) + "</div>" +
+                '<div class="doc-vault-sub">' +
+                  '<span class="doc-vault-rawfile">' + esc(d.filename) + "</span>" +
+                  "<span>· " + esc(sizeLabel) + "</span>" +
+                  (rowCntLabel ? "<span>·</span>" + rowCntLabel : "") +
+                  (upDate ? "<span>· " + esc(upDate) + "</span>" : "") +
+                  (shaShort ? "<span>· sha256:" + esc(shaShort) + "</span>" : "") +
+                "</div>" +
+              "</div>" +
+              '<div class="doc-vault-badges">' +
+                docTieOutBadgeHtml(d) +
+                acctLabel +
+                '<button type="button" class="btn-pop-sec doc-vault-dl-btn" data-doc-download="1" data-doc-id="' + esc(d.id) + '" data-doc-filename="' + esc(d.filename) + '">Download</button>' +
+              "</div>" +
+            "</div>" +
+            '<div class="doc-vault-tags-row">' +
+              tagsHtml +
+              '<form class="doc-tag-form" data-doc-tag-form="' + esc(d.id) + '">' +
+                '<input type="text" class="doc-tag-input" placeholder="+ tag" aria-label="Add tag" maxlength="40" />' +
+                '<button type="submit" class="doc-tag-add-btn">Add</button>' +
+              "</form>" +
+            "</div>" +
+          "</div>"
+        );
+      }).join("");
+    }
+
+    return (
+      '<div class="doc-vault-pills" role="tablist" aria-label="Filter documents by tag">' + pillHtml.join("") + "</div>" +
+      '<div class="doc-vault-list">' + listHtml + "</div>"
+    );
+  }
+
+  function renderDocumentsVaultInto(containerEl, data) {
+    if (!containerEl) return;
+    const existingShell = containerEl.querySelector(".doc-vault-shell");
+    if (!existingShell) {
+      containerEl.innerHTML =
+        '<div class="doc-vault-shell">' +
+          '<div class="doc-vault-search-row">' +
+            '<input type="search" class="doc-vault-search" data-doc-search="1" placeholder="Search files or tags..." aria-label="Search uploaded documents or tags" value="' + esc(STATE.docsQuery || "") + '" />' +
+            '<button type="button" class="btn-pop-sec hidden" data-doc-clear-filters="1">Clear</button>' +
+          "</div>" +
+          '<div class="banner banner-err hidden" data-doc-error="1"></div>' +
+          '<div class="doc-vault-body"></div>' +
+        "</div>";
+    }
+    const searchInput = containerEl.querySelector('input[data-doc-search="1"]');
+    if (searchInput && document.activeElement !== searchInput) {
+      searchInput.value = STATE.docsQuery || "";
+    }
+    const clearBtn = containerEl.querySelector('button[data-doc-clear-filters="1"]');
+    if (clearBtn) {
+      clearBtn.classList.toggle("hidden", !(STATE.docsQuery || STATE.docsTag));
+    }
+    const bodyEl = containerEl.querySelector(".doc-vault-body");
+    if (bodyEl) {
+      bodyEl.innerHTML = renderDocumentsVaultBodyHtml(data);
+    }
+  }
+
+  let _docSearchTimer = null;
+
+  async function refreshDocumentsVault() {
+    if (!STATE.activeSlug) return null;
+    const qs = new URLSearchParams({ slug: STATE.activeSlug });
+    if (STATE.docsQuery) qs.set("q", STATE.docsQuery);
+    if (STATE.docsTag) qs.set("tag", STATE.docsTag);
+    const data = await api("/api/smb/documents?" + qs.toString());
+    STATE.docsData = data;
+    updateDocumentCountBadges(data.total_count);
+    const clBox = $("classic-documents-vault");
+    if (clBox) {
+      renderDocumentsVaultInto(clBox, data);
+    }
+    if (AGENT_REPORT === "documents") {
+      const agCanvas = $("ag-report-canvas");
+      if (agCanvas) {
+        renderDocumentsVaultInto(agCanvas, data);
+      }
+    }
+    return data;
+  }
+
+  function bindDocumentsVaultContainer(containerEl) {
+    if (!containerEl || containerEl.dataset.docVaultBound === "1") return;
+    containerEl.dataset.docVaultBound = "1";
+
+    containerEl.addEventListener("input", (e) => {
+      const searchInput = e.target.closest('input[data-doc-search="1"]');
+      if (!searchInput) return;
+      STATE.docsQuery = searchInput.value.trim();
+      if (_docSearchTimer) clearTimeout(_docSearchTimer);
+      _docSearchTimer = setTimeout(() => {
+        refreshDocumentsVault().catch(() => {});
+      }, 160);
+    });
+
+    containerEl.addEventListener("click", async (e) => {
+      const errEl = containerEl.querySelector('[data-doc-error="1"]');
+      const showDocErr = (msg) => {
+        if (!errEl) return;
+        if (msg) {
+          errEl.textContent = msg;
+          errEl.classList.remove("hidden");
+        } else {
+          errEl.textContent = "";
+          errEl.classList.add("hidden");
+        }
+      };
+
+      const clearBtn = e.target.closest('button[data-doc-clear-filters="1"]');
+      if (clearBtn) {
+        STATE.docsQuery = "";
+        STATE.docsTag = "";
+        const searchInput = containerEl.querySelector('input[data-doc-search="1"]');
+        if (searchInput) searchInput.value = "";
+        showDocErr("");
+        await refreshDocumentsVault();
+        return;
+      }
+
+      const pillBtn = e.target.closest("button[data-doc-filter-tag]");
+      if (pillBtn) {
+        STATE.docsTag = pillBtn.dataset.docFilterTag || "";
+        showDocErr("");
+        await refreshDocumentsVault();
+        return;
+      }
+
+      const rmBtn = e.target.closest("button[data-doc-remove-tag]");
+      if (rmBtn) {
+        const docId = Number(rmBtn.dataset.docId);
+        const tagToRemove = rmBtn.dataset.docRemoveTag || "";
+        if (!docId || !tagToRemove || !STATE.activeSlug) return;
+        showDocErr("");
+        try {
+          await api("/api/smb/documents/tags", {
+            slug: STATE.activeSlug,
+            document_id: docId,
+            remove: [tagToRemove],
+          });
+          await refreshDocumentsVault();
+        } catch (err) {
+          showDocErr(err.message);
+        }
+        return;
+      }
+
+      const dlBtn = e.target.closest('button[data-doc-download="1"]');
+      if (dlBtn) {
+        if (dlBtn.disabled) return;
+        const docId = Number(dlBtn.dataset.docId);
+        const fname = dlBtn.dataset.docFilename || "";
+        const origLabel = dlBtn.textContent;
+        dlBtn.disabled = true;
+        dlBtn.textContent = "Downloading\u2026";
+        showDocErr("");
+        try {
+          await downloadWorkspaceDocument(docId, fname);
+        } catch (err) {
+          showDocErr(err.message);
+        } finally {
+          dlBtn.disabled = false;
+          dlBtn.textContent = origLabel;
+        }
+      }
+    });
+
+    containerEl.addEventListener("submit", async (e) => {
+      const tagForm = e.target.closest("form[data-doc-tag-form]");
+      if (!tagForm) return;
+      e.preventDefault();
+      const errEl = containerEl.querySelector('[data-doc-error="1"]');
+      const docId = Number(tagForm.dataset.docTagForm);
+      const inp = tagForm.querySelector(".doc-tag-input");
+      const rawVal = inp ? inp.value.trim() : "";
+      if (!docId || !rawVal || !STATE.activeSlug) return;
+      if (errEl) {
+        errEl.textContent = "";
+        errEl.classList.add("hidden");
+      }
+      try {
+        await api("/api/smb/documents/tags", {
+          slug: STATE.activeSlug,
+          document_id: docId,
+          add: [rawVal],
+        });
+        if (inp) inp.value = "";
+        await refreshDocumentsVault();
+      } catch (err) {
+        if (errEl) {
+          errEl.textContent = err.message;
+          errEl.classList.remove("hidden");
+        }
+      }
+    });
+  }
 
   function bindEvents() {
     // Primary nav tabs
@@ -2521,6 +3324,8 @@
           tax_year: taxYear,
           filing_status: $("nc-status").value,
           industry: $("nc-industry").value.trim(),
+          account_mix: $("nc-account-mix") ? $("nc-account-mix").value : "business_only",
+          business_summary: $("nc-business-summary") ? $("nc-business-summary").value.trim() : "",
           ein_last4: $("nc-ein").value.trim(),
           seed_default_bank: true,
         });
@@ -2586,24 +3391,37 @@
       }
     });
 
-    // CSV Dropzone & Upload
+    // CSV / PDF Dropzone & Multi-File Upload
     const dz = $("csv-dropzone");
     const fileInput = $("csv-file-input");
+    function setCsvSelectedFiles(fileList) {
+      const arr = Array.from(fileList || []).sort((a, b) =>
+        (a.name || "").localeCompare(b.name || "", undefined, { numeric: true, sensitivity: "base" })
+      );
+      STATE.selectedCsvFiles = arr;
+      STATE.selectedCsvFile = arr[0] || null;
+      if (!arr.length) {
+        $("csv-file-label").textContent = "Drop one or more statement CSVs or digital PDFs here or click to browse (max 25 MB each)";
+      } else if (arr.length === 1) {
+        $("csv-file-label").textContent = "Selected: " + arr[0].name + " (" + arr[0].size + " bytes)";
+      } else {
+        const preview = arr.slice(0, 3).map((f) => f.name).join(", ") + (arr.length > 3 ? " +" + (arr.length - 3) + " more" : "");
+        $("csv-file-label").textContent = "Selected " + arr.length + " files: " + preview;
+      }
+    }
     dz.addEventListener("click", () => fileInput.click());
     dz.addEventListener("dragover", (e) => { e.preventDefault(); dz.classList.add("drag-over"); });
     dz.addEventListener("dragleave", () => dz.classList.remove("drag-over"));
     dz.addEventListener("drop", (e) => {
       e.preventDefault();
       dz.classList.remove("drag-over");
-      if (e.dataTransfer.files && e.dataTransfer.files[0]) {
-        STATE.selectedCsvFile = e.dataTransfer.files[0];
-        $("csv-file-label").textContent = "Selected: " + STATE.selectedCsvFile.name + " (" + STATE.selectedCsvFile.size + " bytes)";
+      if (e.dataTransfer.files && e.dataTransfer.files.length) {
+        setCsvSelectedFiles(e.dataTransfer.files);
       }
     });
     fileInput.addEventListener("change", () => {
-      if (fileInput.files && fileInput.files[0]) {
-        STATE.selectedCsvFile = fileInput.files[0];
-        $("csv-file-label").textContent = "Selected: " + STATE.selectedCsvFile.name + " (" + STATE.selectedCsvFile.size + " bytes)";
+      if (fileInput.files && fileInput.files.length) {
+        setCsvSelectedFiles(fileInput.files);
       }
     });
 
@@ -2613,16 +3431,12 @@
       const banner = $("import-tieout-banner");
       banner.classList.add("hidden");
       try {
-        if (!STATE.selectedCsvFile) throw new Error("Choose or drop a CSV or digital PDF file first.");
+        const files = (STATE.selectedCsvFiles && STATE.selectedCsvFiles.length)
+          ? STATE.selectedCsvFiles
+          : (STATE.selectedCsvFile ? [STATE.selectedCsvFile] : []);
+        if (!files.length) throw new Error("Choose or drop one or more CSV or digital PDF files first.");
         const baId = $("csv-bank-account").value;
         if (!baId) throw new Error("Select a bank/card account first.");
-        const fileName = STATE.selectedCsvFile.name || "statement.csv";
-        const isPdf = fileName.toLowerCase().endsWith(".pdf") || STATE.selectedCsvFile.type === "application/pdf";
-        const params = new URLSearchParams({
-          slug: STATE.activeSlug,
-          bank_account_id: baId,
-          filename: fileName,
-        });
         const oRaw = $("csv-opening").value.trim();
         const cRaw = $("csv-closing").value.trim();
         const oCents = oRaw ? parseDollarsToCents(oRaw) : null;
@@ -2630,47 +3444,133 @@
         if ((oCents == null) !== (cCents == null)) {
           throw new Error("Enter both Opening and Closing statement balances to verify the $0.00 tie-out, or leave both blank for a quick activity preview.");
         }
-        if (oCents != null) params.set("opening_cents", String(oCents));
-        if (cCents != null) params.set("closing_cents", String(cCents));
-        if ($("csv-start").value) params.set("period_start", $("csv-start").value);
-        if ($("csv-end").value) params.set("period_end", $("csv-end").value);
-        if (!isPdf && $("csv-preset") && $("csv-preset").value) {
-          params.set("csv_preset", $("csv-preset").value);
+        if (files.length > 1 && (oCents != null || cCents != null)) {
+          throw new Error("Leave Opening and Closing balances blank when importing multiple files at once (PDFs auto-detect their own balances).");
         }
 
-        const endpoint = isPdf ? "/api/smb/import-pdf?" : "/api/smb/import-csv?";
-        const resp = await fetch(endpoint + params.toString(), {
-          method: "POST",
-          headers: {
-            "X-LocalCPA-Token": SESSION_TOKEN,
-            "Content-Type": isPdf ? "application/pdf" : "text/csv",
-          },
-          body: STATE.selectedCsvFile,
-        });
-        const res = await resp.json();
-        if (!resp.ok) throw new Error(res.error || "HTTP " + resp.status);
+        const batchItems = [];
+        let lastRes = null;
 
-        const tied = Boolean(res.reconciled_tie_out);
-        const hasBalances = res.opening_balance_cents != null && res.closing_balance_cents != null;
-        const tieLabel = tied
-          ? "$0.00 TIED"
-          : (hasBalances ? "Variance " + fmtCents(res.variance_cents) : "Balances not entered yet (activity preview)");
-        const pairedCnt = res.transfer_pairing ? Number(res.transfer_pairing.paired_count || 0) : 0;
-        const skippedUnsettled = Number(res.skipped_non_posted_rows || 0);
-        const fmtTag = res.detected_format ? " · Format: " + res.detected_format : "";
-        banner.className = "banner " + ((tied || !hasBalances) ? "banner-ok" : "banner-warn") + " mt-10";
-        banner.textContent =
-          "Imported " + res.rows_inserted + " rows (skipped " + res.cross_batch_duplicates_skipped + " cross-batch dups" +
-          (skippedUnsettled ? ", " + skippedUnsettled + " pending/failed/summary" : "") +
-          ", " + res.within_batch_repeats + " repeat charges)" + fmtTag + " · Tie-Out: " +
-          tieLabel +
-          " · Continuity: " + formatContinuityStatus(res.continuity_status) +
-          (pairedCnt ? " · Paired Transfers: " + pairedCnt : "");
-        banner.classList.remove("hidden");
+        for (let idx = 0; idx < files.length; idx++) {
+          const f = files[idx];
+          const fileName = f.name || "statement.csv";
+          const isPdf = fileName.toLowerCase().endsWith(".pdf") || f.type === "application/pdf";
+          if (files.length > 1) {
+            banner.className = "banner banner-info mt-10";
+            banner.textContent = "Importing " + (idx + 1) + " of " + files.length + ": " + fileName + "...";
+            banner.classList.remove("hidden");
+          }
+          const params = new URLSearchParams({
+            slug: STATE.activeSlug,
+            bank_account_id: baId,
+            filename: fileName,
+          });
+          if (files.length === 1 && oCents != null) params.set("opening_cents", String(oCents));
+          if (files.length === 1 && cCents != null) params.set("closing_cents", String(cCents));
+          if (files.length === 1 && $("csv-start").value) params.set("period_start", $("csv-start").value);
+          if (files.length === 1 && $("csv-end").value) params.set("period_end", $("csv-end").value);
+          if (!isPdf && $("csv-preset") && $("csv-preset").value) {
+            params.set("csv_preset", $("csv-preset").value);
+          }
+          if (isPdf) {
+            appendPdfVisionParams(params);
+          }
+          params.set("save_supporting", "1");
 
-        STATE.selectedCsvFile = null;
+          try {
+            const endpoint = isPdf ? "/api/smb/import-pdf?" : "/api/smb/import-csv?";
+            const resp = await fetch(endpoint + params.toString(), {
+              method: "POST",
+              headers: {
+                "X-LocalCPA-Token": SESSION_TOKEN,
+                "Content-Type": isPdf ? "application/pdf" : "text/csv",
+              },
+              body: f,
+            });
+            const res = await resp.json();
+            if (!resp.ok) throw new Error(res.error || "HTTP " + resp.status);
+            lastRes = res;
+            if (res.filed_as_supporting) {
+              const tagsSummary = (res.tags || []).length ? " · Tags: " + res.tags.join(", ") : "";
+              batchItems.push({
+                filename: fileName,
+                status: "filed",
+                tied: false,
+                rows: 0,
+                dups: 0,
+                paired: 0,
+                badge: "FILED",
+                badgeCls: "batch-badge-info",
+                detail: (res.message || "Filed in Documents") + tagsSummary,
+              });
+            } else {
+              const hasBal = res.opening_balance_cents != null && res.closing_balance_cents != null;
+              const tied = Boolean(res.reconciled_tie_out);
+              const rowsCnt = Number(res.rows_inserted || 0);
+              const dupsCnt = Number(res.cross_batch_duplicates_skipped || 0);
+              const pairedCnt = res.transfer_pairing ? Number(res.transfer_pairing.paired_count || 0) : 0;
+              const modeTag = res.extraction_mode === "vision_ocr" ? " · Local Vision AI" : "";
+              batchItems.push({
+                filename: fileName,
+                status: (!tied && hasBal) ? "variance" : "ok",
+                tied,
+                rows: rowsCnt,
+                dups: dupsCnt,
+                paired: pairedCnt,
+                badge: tied ? "TIED $0.00" : (hasBal ? ("VARIANCE " + fmtCents(res.variance_cents)) : "IMPORTED"),
+                badgeCls: tied ? "batch-badge-ok" : (hasBal ? "batch-badge-warn" : "batch-badge-ok"),
+                detail: rowsCnt + " txns" + (dupsCnt ? " (" + dupsCnt + " dups)" : "") + modeTag,
+              });
+            }
+          } catch (fileErr) {
+            if (files.length === 1) throw fileErr;
+            const cls = classifyImportError(fileErr.message);
+            batchItems.push({
+              filename: fileName,
+              status: cls.kind,
+              tied: false,
+              rows: 0,
+              dups: 0,
+              paired: 0,
+              badge: cls.badge,
+              badgeCls: cls.cls,
+              detail: fileErr.message,
+            });
+          }
+        }
+
+        if (files.length === 1 && lastRes) {
+          const res = lastRes;
+          if (res.filed_as_supporting) {
+            const tagsSummary = (res.tags || []).length ? " · Tags: " + res.tags.join(", ") : "";
+            banner.className = "banner banner-ok mt-10";
+            banner.textContent = (res.message || "Filed in Documents") + tagsSummary;
+            banner.classList.remove("hidden");
+          } else {
+            const tied = Boolean(res.reconciled_tie_out);
+            const hasBalances = res.opening_balance_cents != null && res.closing_balance_cents != null;
+            const tieLabel = tied
+              ? "$0.00 TIED"
+              : (hasBalances ? "Variance " + fmtCents(res.variance_cents) : "Balances not entered yet (activity preview)");
+            const pairedCnt = res.transfer_pairing ? Number(res.transfer_pairing.paired_count || 0) : 0;
+            const skippedUnsettled = Number(res.skipped_non_posted_rows || 0);
+            const fmtTag = res.detected_format ? " · Format: " + res.detected_format : "";
+            banner.className = "banner " + ((tied || !hasBalances) ? "banner-ok" : "banner-warn") + " mt-10";
+            banner.textContent =
+              "Imported " + res.rows_inserted + " rows (skipped " + res.cross_batch_duplicates_skipped + " cross-batch dups" +
+              (skippedUnsettled ? ", " + skippedUnsettled + " pending/failed/summary" : "") +
+              ", " + res.within_batch_repeats + " repeat charges)" + fmtTag + " · Tie-Out: " +
+              tieLabel +
+              " · Continuity: " + formatContinuityStatus(res.continuity_status) +
+              (pairedCnt ? " · Paired Transfers: " + pairedCnt : "");
+            banner.classList.remove("hidden");
+          }
+        } else {
+          renderBatchImportSummary(banner, batchItems, { baseClass: "banner mt-10" });
+        }
+
         fileInput.value = "";
-        $("csv-file-label").textContent = "Drop statement CSV or digital PDF here or click to browse (max 25 MB)";
+        setCsvSelectedFiles([]);
         await selectWorkspace(STATE.activeSlug);
         await loadReviewTab();
       } catch (err) {
@@ -2680,10 +3580,26 @@
       }
     });
 
-    // Receipt Drop & Exact-Cent Matching (v0.4.0)
+    // Receipt Drop & Exact-Cent Matching (v0.4.0) — multi-file support
     const rcptDrop = $("receipt-dropzone");
     const rcptInput = $("receipt-file-input");
     const rcptLabel = $("receipt-file-label");
+    function setReceiptSelectedFiles(fileList) {
+      const arr = Array.from(fileList || []).sort((a, b) =>
+        (a.name || "").localeCompare(b.name || "", undefined, { numeric: true, sensitivity: "base" })
+      );
+      STATE.selectedReceiptFiles = arr;
+      STATE.selectedReceiptFile = arr[0] || null;
+      if (!rcptLabel) return;
+      if (!arr.length) {
+        rcptLabel.textContent = "Drop one or more receipts (PDF / PNG / JPG) here or click to browse (max 25 MB each)";
+      } else if (arr.length === 1) {
+        rcptLabel.textContent = "Selected: " + arr[0].name;
+      } else {
+        const preview = arr.slice(0, 3).map((f) => f.name).join(", ") + (arr.length > 3 ? " +" + (arr.length - 3) + " more" : "");
+        rcptLabel.textContent = "Selected " + arr.length + " receipts: " + preview;
+      }
+    }
     if (rcptDrop && rcptInput) {
       rcptDrop.addEventListener("click", () => rcptInput.click());
       rcptDrop.addEventListener("dragover", (e) => { e.preventDefault(); rcptDrop.classList.add("drag-over"); });
@@ -2691,15 +3607,13 @@
       rcptDrop.addEventListener("drop", (e) => {
         e.preventDefault();
         rcptDrop.classList.remove("drag-over");
-        if (e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files[0]) {
-          STATE.selectedReceiptFile = e.dataTransfer.files[0];
-          if (rcptLabel) rcptLabel.textContent = "Selected: " + STATE.selectedReceiptFile.name;
+        if (e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files.length) {
+          setReceiptSelectedFiles(e.dataTransfer.files);
         }
       });
       rcptInput.addEventListener("change", () => {
-        if (rcptInput.files && rcptInput.files[0]) {
-          STATE.selectedReceiptFile = rcptInput.files[0];
-          if (rcptLabel) rcptLabel.textContent = "Selected: " + STATE.selectedReceiptFile.name;
+        if (rcptInput.files && rcptInput.files.length) {
+          setReceiptSelectedFiles(rcptInput.files);
         }
       });
     }
@@ -2819,36 +3733,71 @@
         const banner = $("receipt-status-banner");
         if (banner) banner.classList.add("hidden");
         try {
-          if (!STATE.selectedReceiptFile) throw new Error("Choose or drop a receipt file (PDF/PNG/JPG) first.");
-          const fname = STATE.selectedReceiptFile.name || "receipt.pdf";
-          const params = new URLSearchParams({ slug: STATE.activeSlug, filename: fname });
-          const amtCents = parseDollarsToCents($("receipt-amount").value);
-          if (amtCents != null) params.set("amount_cents", String(amtCents));
-          if ($("receipt-date").value) params.set("receipt_date", $("receipt-date").value);
-          if ($("receipt-vendor").value.trim()) params.set("vendor_hint", $("receipt-vendor").value.trim());
-          if ($("receipt-txn-id").value.trim()) params.set("bank_txn_id", $("receipt-txn-id").value.trim());
+          const files = (STATE.selectedReceiptFiles && STATE.selectedReceiptFiles.length)
+            ? STATE.selectedReceiptFiles
+            : (STATE.selectedReceiptFile ? [STATE.selectedReceiptFile] : []);
+          if (!files.length) throw new Error("Choose or drop one or more receipt files (PDF/PNG/JPG) first.");
 
-          const ctype = STATE.selectedReceiptFile.type || "application/octet-stream";
-          const resp = await fetch("/api/smb/receipts/upload?" + params.toString(), {
-            method: "POST",
-            headers: {
-              "X-LocalCPA-Token": SESSION_TOKEN,
-              "Content-Type": ctype,
-            },
-            body: STATE.selectedReceiptFile,
-          });
-          const res = await resp.json();
-          if (!resp.ok) throw new Error(res.error || "HTTP " + resp.status);
+          const amtCents = files.length === 1 ? parseDollarsToCents($("receipt-amount").value) : null;
+          const rDate = files.length === 1 ? $("receipt-date").value : "";
+          const rVendor = files.length === 1 ? $("receipt-vendor").value.trim() : "";
+          const rTxnId = files.length === 1 ? $("receipt-txn-id").value.trim() : "";
+
+          let uploaded = 0;
+          let lastRes = null;
+          let lastName = "";
+          const failures = [];
+
+          for (let idx = 0; idx < files.length; idx++) {
+            const rf = files[idx];
+            const fname = rf.name || "receipt.pdf";
+            if (banner && files.length > 1) {
+              banner.className = "banner banner-info mt-10";
+              banner.textContent = "Uploading receipt " + (idx + 1) + " of " + files.length + ": " + fname + "...";
+              banner.classList.remove("hidden");
+            }
+            const params = new URLSearchParams({ slug: STATE.activeSlug, filename: fname });
+            if (amtCents != null) params.set("amount_cents", String(amtCents));
+            if (rDate) params.set("receipt_date", rDate);
+            if (rVendor) params.set("vendor_hint", rVendor);
+            if (rTxnId) params.set("bank_txn_id", rTxnId);
+
+            try {
+              const ctype = rf.type || "application/octet-stream";
+              const resp = await fetch("/api/smb/receipts/upload?" + params.toString(), {
+                method: "POST",
+                headers: {
+                  "X-LocalCPA-Token": SESSION_TOKEN,
+                  "Content-Type": ctype,
+                },
+                body: rf,
+              });
+              const res = await resp.json();
+              if (!resp.ok) throw new Error(res.error || "HTTP " + resp.status);
+              uploaded++;
+              lastRes = res;
+              lastName = fname;
+            } catch (fileErr) {
+              if (files.length === 1) throw fileErr;
+              failures.push(fname + ": " + fileErr.message);
+            }
+          }
           if (banner) {
-            banner.className = "banner banner-ok mt-10";
-            banner.textContent = "Uploaded receipt #" + res.receipt_id + " (" + fname + ")." +
-              (res.bank_txn_id != null ? " Attached to Txn #" + res.bank_txn_id + "." : " Showing exact-cent ±7d match suggestions below.");
+            if (files.length === 1 && lastRes) {
+              banner.className = "banner banner-ok mt-10";
+              banner.textContent = "Uploaded receipt #" + lastRes.receipt_id + " (" + lastName + ")." +
+                (lastRes.bank_txn_id != null ? " Attached to Txn #" + lastRes.bank_txn_id + "." : " Showing exact-cent ±7d match suggestions below.");
+            } else {
+              banner.className = "banner " + (failures.length ? (uploaded ? "banner-warn" : "banner-err") : "banner-ok") + " mt-10";
+              banner.textContent = "Uploaded " + uploaded + "/" + files.length + " receipts." +
+                (failures.length ? " Failed (" + failures.length + "): " + failures.join(" | ") : " Showing exact-cent ±7d match suggestions below.");
+            }
             banner.classList.remove("hidden");
           }
-          STATE.selectedReceiptFile = null;
           if (rcptInput) rcptInput.value = "";
-          if (rcptLabel) rcptLabel.textContent = "Drop receipt (PDF / PNG / JPG) here or click to browse (max 25 MB)";
+          setReceiptSelectedFiles([]);
           await loadReceiptsAndMatches();
+          await refreshDocumentsVault();
         } catch (err) {
           if (banner) {
             banner.className = "banner banner-err mt-10";
@@ -3723,7 +4672,13 @@
     $("agent-shell").classList.toggle("hidden", !isAgent);
     $("classic-nav").classList.toggle("hidden", isAgent);
     $("classic-main").classList.toggle("hidden", isAgent);
-    $("btn-toggle-view-mode").textContent = isAgent ? "Classic View" : "Agent View";
+    $("btn-toggle-view-mode").textContent = isAgent ? "Advanced & Audit Tools" : "← Back to Workspace";
+    if (!isAgent) {
+      const activeClassicBtn = document.querySelector("#classic-nav .nav-btn.active:not(.hidden)");
+      if (!activeClassicBtn) {
+        switchTab("reconcile");
+      }
+    }
     if (isAgent && STATE.activeSlug) {
       refreshAgentWorkspace();
     }
@@ -3735,7 +4690,7 @@
     }
     const flags = g.guardrail_flags || [];
     const joined = flags.join(" ").toLowerCase();
-    if (joined.includes("de_minimis")) return "Over $2,500 — Capitalize as Equipment or Expense?";
+    if (joined.includes("de_minimis")) return "Over $2,500 — Review Expense vs. Fixed Asset";
     if (joined.includes("1099_k") || joined.includes("net_processor")) return "Card Processor Payout — Check Merchant Fees";
     if (joined.includes("transfer") || joined.includes("card_payment")) return "Matched Account Transfer / Card Payment";
     if (joined.includes("owner_draw") || joined.includes("commingled")) return "Looks Like Personal Spend (Owner Draw)";
@@ -3747,6 +4702,29 @@
     if (!STATE.activeSlug) return;
     const canvas = $("ag-report-canvas");
     if (!canvas) return;
+    const w = (STATE.workspaceDetail && STATE.workspaceDetail.workspace) || {};
+    const headingEl = $("ag-report-heading");
+    const yearEl = $("ag-report-year");
+    const isDocsTab = AGENT_REPORT === "documents";
+    if (yearEl) yearEl.classList.toggle("hidden", isDocsTab);
+    if (headingEl) {
+      headingEl.textContent =
+        (w.display_name || STATE.activeSlug) + (isDocsTab ? " — Documents Vault" : " — Live Reports");
+    }
+
+    if (isDocsTab) {
+      try {
+        bindDocumentsVaultContainer(canvas);
+        const docsData = await refreshDocumentsVault();
+        if (docsData) {
+          renderDocumentsVaultInto(canvas, docsData);
+        }
+      } catch (err) {
+        canvas.innerHTML = '<div class="banner banner-err">' + esc(err.message) + "</div>";
+      }
+      return;
+    }
+
     const ty = $("ag-report-year").value || "2026";
     $("report-year").value = ty;
     $("report-start").value = ty + "-01-01";
@@ -3768,54 +4746,337 @@
     }
   }
 
+  function _classifyAgentGroupBucket(g) {
+    const flagsJoined = (g.guardrail_flags || []).join(" ").toLowerCase();
+    const isAlert = Boolean(
+      g.paired_count > 0 ||
+      g.has_de_minimis_flag ||
+      flagsJoined.includes("transfer") ||
+      flagsJoined.includes("card_payment") ||
+      flagsJoined.includes("de_minimis") ||
+      flagsJoined.includes("owner_draw") ||
+      flagsJoined.includes("commingled")
+    );
+    const hasSuggestion = Boolean(g.suggested_account_code);
+    const isUncovered = Boolean(
+      !isAlert && (
+        g.suggestion_source === "none" ||
+        !g.suggestion_source ||
+        (g.suggestion_source === "llm" && String(g.reason || "").startsWith("Model returned unparseable output"))
+      )
+    );
+    return { isAlert, hasSuggestion, isUncovered };
+  }
+
+  function _syncDecisionHeaderCTAs(readyOverride, uncoveredOverride) {
+    const counts = (STATE.queueData && STATE.queueData.counts_by_status) || {};
+    const ready = readyOverride != null ? Number(readyOverride) : Number(counts.ready || 0);
+    let uncovered = uncoveredOverride;
+    if (uncovered == null) {
+      const groups = (STATE.queueData && STATE.queueData.groups) || [];
+      uncovered = groups.filter((g) => _classifyAgentGroupBucket(g).isUncovered).length;
+    }
+    const selCount = STATE.agentSelectedIdx ? STATE.agentSelectedIdx.size : 0;
+    const aiCanLead = Boolean(uncovered > 0 && STATE.llmReady && !STATE.activeClassifyController);
+
+    const btnApprove = $("ag-btn-approve-selected");
+    const postReadyBtn = $("ag-btn-post-ready");
+    const aiClsBtn = $("ag-btn-ai-classify");
+
+    // True stage-based single primary CTA:
+    // 1) Batch selected > 0 -> Approve Selected
+    // 2) Ready to post > 0  -> Post Ready
+    // 3) Uncovered payees & Local AI online -> Suggest with Local AI
+    // 4) Otherwise -> quiet header buttons (first decision card leads)
+    let headerPrimary = "none";
+    if (selCount > 0) {
+      headerPrimary = "batch";
+    } else if (ready > 0) {
+      headerPrimary = "post";
+    } else if (aiCanLead) {
+      headerPrimary = "ai";
+    }
+
+    if (btnApprove) {
+      btnApprove.className = headerPrimary === "batch" ? "btn-pop" : "btn-pop-sec";
+    }
+    if (postReadyBtn) {
+      postReadyBtn.className = headerPrimary === "post" ? "btn-pop" : "btn-pop-sec";
+    }
+    if (aiClsBtn) {
+      aiClsBtn.className = headerPrimary === "ai" ? "btn-pop" : "btn-pop-sec";
+    }
+    return headerPrimary;
+  }
+
+  function _updateBatchBarUI(shownItems) {
+    const bar = $("ag-batch-bar");
+    const info = $("ag-batch-info");
+    const btnApprove = $("ag-btn-approve-selected");
+    const btnHigh = $("ag-btn-select-high-conf");
+    if (!bar) return;
+
+    const approvable = shownItems.filter((x) => {
+      const g = x.g;
+      const flagsJoined = (g.guardrail_flags || []).join(" ").toLowerCase();
+      return Boolean(
+        g.suggested_account_code ||
+        g.paired_count > 0 ||
+        flagsJoined.includes("transfer") ||
+        flagsJoined.includes("card_payment") ||
+        flagsJoined.includes("owner_draw") ||
+        flagsJoined.includes("commingled")
+      );
+    });
+    if (!approvable.length) {
+      bar.classList.add("hidden");
+      _syncDecisionHeaderCTAs();
+      return;
+    }
+    bar.classList.remove("hidden");
+    const highConf = approvable.filter((x) => x.g.confidence != null && Number(x.g.confidence) >= 0.9);
+    if (btnHigh) {
+      btnHigh.textContent = "Select \u226590% AI (" + highConf.length + ")";
+      btnHigh.disabled = highConf.length === 0;
+    }
+    const selCount = STATE.agentSelectedIdx ? STATE.agentSelectedIdx.size : 0;
+    if (info) {
+      info.textContent = selCount > 0
+        ? selCount + " payee group" + (selCount === 1 ? "" : "s") + " selected for batch approval"
+        : "Check payees below or click Select \u226590% AI to approve in 1 click";
+    }
+    if (btnApprove) {
+      btnApprove.textContent = "Approve Selected (" + selCount + ")";
+      btnApprove.disabled = selCount === 0;
+    }
+    _syncDecisionHeaderCTAs();
+  }
+
+  function renderAiAssumptionPreview(el, clientName, accountMix, industry, summary) {
+    if (!el) return;
+    const nameStr = String(clientName || "").trim() || "this client";
+    const indStr = String(industry || "").trim();
+    const sumStr = String(summary || "").trim();
+    const mix = String(accountMix || "business_only").trim();
+    const mixDesc = mix === "commingled"
+      ? "Commingled Personal + Business (everyday dining, groceries, and personal bills default to Owner Draw)"
+      : mix === "personal"
+        ? "Personal / Household Review (everyday living costs default to Owner Draw)"
+        : "Clean Business-Only Account (ordinary vendors assumed business expenses)";
+
+    if (!indStr && !sumStr) {
+      el.className = "ai-assumption-preview";
+      el.innerHTML =
+        "<strong>What Local AI currently assumes:</strong> It only sees the name <strong>" + esc(nameStr) +
+        "</strong> and assumes <strong>" + esc(mixDesc) +
+        "</strong>. Without a quick note, it may take the name literally (e.g., treating &ldquo;dogfood&rdquo; like a pet-food store!).";
+    } else {
+      const detail = [indStr ? ("Industry: " + indStr) : "", sumStr ? ("Note saved (" + sumStr.length + " chars)") : ""]
+        .filter(Boolean).join(" \u00b7 ");
+      el.className = "ai-assumption-preview assumption-ok";
+      el.innerHTML =
+        "<strong>Local AI understands:</strong> <strong>" + esc(mixDesc) + "</strong>" +
+        (detail ? (" \u2014 " + esc(detail)) : "") + ". Zero bytes ever leave this computer.";
+    }
+  }
+
+  function _syncDecisionsExpandedUI() {
+    const shell = $("agent-shell");
+    const expLbl = $("ag-expand-label");
+    const expBtn = $("ag-btn-expand-decisions");
+    const cmpBtn = $("ag-btn-compact-toggle");
+    if (shell) shell.classList.toggle("decisions-expanded", Boolean(STATE.agentDecisionsExpanded));
+    if (expLbl) {
+      expLbl.textContent = STATE.agentDecisionsExpanded ? "Exit Full Screen" : "Full Screen";
+    } else if (expBtn) {
+      expBtn.textContent = STATE.agentDecisionsExpanded ? "Exit Full Screen" : "Full Screen";
+    }
+    if (cmpBtn) cmpBtn.textContent = STATE.agentDecisionCompact ? "Cards" : "Compact";
+  }
+
   function renderAgentDecisions(qData) {
     const list = $("ag-decision-list");
+    const filterBar = $("ag-decision-filters");
+    const sugPill = $("ag-suggested-pill");
+    const aiClsBtn = $("ag-btn-ai-classify");
+    const ctxBtn = $("ag-btn-client-context");
     if (!list) return;
+    _syncDecisionsExpandedUI();
+
+    const ctxObj = (STATE.workspaceDetail && STATE.workspaceDetail.client_context) || {};
+    const wsObj = (STATE.workspaceDetail && STATE.workspaceDetail.workspace) || {};
+    if (ctxBtn) {
+      const mixLabels = { business_only: "Business", commingled: "Commingled", personal: "Personal" };
+      const mixTag = mixLabels[ctxObj.account_mix] || "Business";
+      ctxBtn.textContent = "Context: " + mixTag;
+    }
+    const nudgeBox = $("ag-context-nudge");
+    const nudgeText = $("ag-context-nudge-text");
+    if (nudgeBox && nudgeText) {
+      const setupHeroCard = $("agent-client-setup-card");
+      const setupHeroVisible = Boolean(setupHeroCard && !setupHeroCard.classList.contains("hidden"));
+      const hasCtx = Boolean((ctxObj.business_summary || "").trim() || (ctxObj.industry || wsObj.industry || "").trim());
+      if (!hasCtx && STATE.activeSlug && !setupHeroVisible) {
+        const cname = wsObj.display_name || STATE.activeSlug;
+        nudgeText.innerHTML =
+          "Local AI currently only sees the name <strong>" + esc(cname) +
+          "</strong> and assumes a business-only account &mdash; tell it what it should know (don&apos;t be shy, it&apos;s 100% offline).";
+        nudgeBox.classList.remove("hidden");
+      } else {
+        nudgeBox.classList.add("hidden");
+      }
+    }
+
     const counts = (qData && qData.counts_by_status) || {};
     const needs = counts.needs_review || 0;
     const ready = counts.ready || 0;
-    $("ag-needs-pill").textContent = needs + " left";
+    const groups = (qData && qData.groups) || [];
+    const groupCount = groups.length;
+
+    $("ag-needs-pill").textContent = groupCount > 0
+      ? groupCount + " payee" + (groupCount === 1 ? "" : "s") + " \u00b7 " + needs + " txn" + (needs === 1 ? "" : "s")
+      : "0 payees";
     $("ag-needs-pill").className = "paper-pill " + (needs === 0 ? "ok" : "warn");
     $("ag-ready-count").textContent = String(ready);
     const postReadyBtn = $("ag-btn-post-ready");
     if (postReadyBtn) {
       postReadyBtn.disabled = ready === 0;
+      const selCountNow = STATE.agentSelectedIdx ? STATE.agentSelectedIdx.size : 0;
+      postReadyBtn.className = (ready > 0 && selCountNow === 0) ? "btn-pop" : "btn-pop-sec";
       postReadyBtn.title = ready === 0
         ? "Approve at least one decision card below before posting to the ledger"
         : "Post " + ready + " approved transaction(s) to the verified ledger";
     }
-    $("ag-step-2-sub").textContent = needs === 0 ? "All reviewed" : needs + " items left";
-    $("ag-step-2").className = "agent-step " + (needs === 0 ? "done" : "active");
+    $("ag-step-2-sub").textContent = needs === 0
+      ? "All reviewed"
+      : groupCount + " payees (" + needs + " txns)";
+    $("ag-step-2").className = "agent-step agent-step-clickable " + (needs === 0 ? "done" : "active");
 
-    const groups = (qData && qData.groups) || [];
     if (!groups.length) {
+      if (filterBar) {
+        filterBar.innerHTML = "";
+        filterBar.classList.add("hidden");
+      }
+      if ($("ag-batch-bar")) $("ag-batch-bar").classList.add("hidden");
+      if (sugPill) sugPill.classList.add("hidden");
+      if (aiClsBtn && !STATE.activeClassifyController) {
+        aiClsBtn.textContent = "Suggest with Local AI";
+      }
+      STATE.agentSelectedIdx = new Set();
       list.innerHTML = '<div class="banner banner-ok">All caught up! No transactions waiting for review.</div>';
       return;
     }
+
+    const indexed = groups.map((g, origIdx) => ({ g, origIdx, meta: _classifyAgentGroupBucket(g) }));
+    const validIdxSet = new Set(indexed.map((x) => x.origIdx));
+    if (!(STATE.agentSelectedIdx instanceof Set)) STATE.agentSelectedIdx = new Set();
+    Array.from(STATE.agentSelectedIdx).forEach((i) => {
+      if (!validIdxSet.has(i)) STATE.agentSelectedIdx.delete(i);
+    });
+
+    const suggestedItems = indexed.filter((x) => x.meta.hasSuggestion && !x.meta.isAlert);
+    const alertItems = indexed.filter((x) => x.meta.isAlert);
+    const unsureItems = indexed.filter((x) => !x.meta.hasSuggestion && !x.meta.isAlert);
+    const uncoveredCount = indexed.filter((x) => x.meta.isUncovered).length;
+
+    if (sugPill) {
+      if (suggestedItems.length > 0) {
+        sugPill.textContent = suggestedItems.length + " ready";
+        sugPill.classList.remove("hidden");
+      } else {
+        sugPill.classList.add("hidden");
+      }
+    }
+    if (aiClsBtn && !STATE.activeClassifyController) {
+      aiClsBtn.textContent = uncoveredCount > 0
+        ? "Suggest with Local AI (" + uncoveredCount + ")"
+        : "Suggest with Local AI";
+    }
+
+    const validFilters = { all: indexed, suggested: suggestedItems, alerts: alertItems, unsure: unsureItems };
+    if (!validFilters[STATE.agentDecisionFilter] || (STATE.agentDecisionFilter !== "all" && validFilters[STATE.agentDecisionFilter].length === 0)) {
+      STATE.agentDecisionFilter = "all";
+    }
+    const activeFilter = STATE.agentDecisionFilter;
+
+    if (filterBar) {
+      const filterDefs = [
+        { id: "all", label: "All", count: indexed.length },
+        { id: "suggested", label: "Ready to Approve", count: suggestedItems.length },
+        { id: "alerts", label: "Transfers & Alerts", count: alertItems.length },
+        { id: "unsure", label: "Needs Your Call", count: unsureItems.length },
+      ];
+      filterBar.innerHTML = filterDefs.map((f) => (
+        '<button type="button" class="decision-filter-btn' + (activeFilter === f.id ? " active" : "") + '" data-ag-filter="' + f.id + '">' +
+          esc(f.label) + " (" + f.count + ")" +
+        "</button>"
+      )).join("");
+      filterBar.classList.remove("hidden");
+    }
+
+    const filtered = validFilters[activeFilter] || indexed;
+    const defaultLim = STATE.agentDecisionsExpanded ? 50 : 12;
+    const limit = Math.max(defaultLim, Number(STATE.agentDecisionLimit || defaultLim));
+    const shown = filtered.slice(0, limit);
+    STATE._lastShownDecisions = shown;
+    _updateBatchBarUI(shown);
 
     const acctNameMap = {};
     ((STATE.workspaceDetail && STATE.workspaceDetail.accounts) || []).forEach((a) => {
       acctNameMap[a.code] = a.name;
     });
 
-    const cardsHtml = groups.slice(0, 8).map((g, idx) => {
+    const isCompact = Boolean(STATE.agentDecisionCompact);
+    const headerPrimaryMode = _syncDecisionHeaderCTAs(ready, uncoveredCount);
+    const hasActiveHeaderPrimary = headerPrimaryMode !== "none";
+    const cardsHtml = shown.map(({ g, origIdx }, cardPos) => {
+      const idx = origIdx;
       const txns = g.transactions || [];
       const amtStr = fmtCents(g.net_cents);
       const title = plainGuardrailTitle(g);
       const flagsJoined = (g.guardrail_flags || []).join(" ").toLowerCase();
       let suggested = g.suggested_account_code || "";
-      let primaryBtn = '<button type="button" class="btn-pop" data-ag-act="approve">Approve</button>';
+      const cardBtnCls = (!hasActiveHeaderPrimary && cardPos === 0 && !isCompact) ? "btn-pop" : "btn-pop-emerald";
+      let primaryBtn = '<button type="button" class="' + cardBtnCls + '" data-ag-act="approve">Approve</button>';
 
-      if (g.has_de_minimis_flag || flagsJoined.includes("de_minimis")) {
-        if (!suggested && acctNameMap["1500"]) suggested = "1500";
-        primaryBtn = '<button type="button" class="btn-pop" data-ag-act="approve">Recommended: Capitalize (' + esc(suggested || "1500") + ")</button>";
-      } else if (g.paired_count > 0 || flagsJoined.includes("transfer") || flagsJoined.includes("card_payment")) {
-        primaryBtn = '<button type="button" class="btn-pop" data-ag-act="transfer">Recommended: Mark Transfer</button>';
+      if (g.paired_count > 0 || flagsJoined.includes("transfer") || flagsJoined.includes("card_payment")) {
+        primaryBtn = '<button type="button" class="' + cardBtnCls + '" data-ag-act="transfer">' + (isCompact ? "Transfer" : "Mark Transfer") + "</button>";
       } else if (flagsJoined.includes("owner_draw") || flagsJoined.includes("commingled")) {
-        primaryBtn = '<button type="button" class="btn-pop" data-ag-act="draw">Recommended: Owner Draw</button>';
+        primaryBtn = '<button type="button" class="' + cardBtnCls + '" data-ag-act="draw">' + (isCompact ? "Owner Draw" : "Mark Owner Draw") + "</button>";
       } else if (suggested) {
-        const shortName = acctNameMap[suggested] ? (" · " + acctNameMap[suggested]) : "";
-        primaryBtn = '<button type="button" class="btn-pop" data-ag-act="approve">Approve ' + esc(suggested + shortName) + "</button>";
+        const shortName = acctNameMap[suggested] ? (" \u00b7 " + acctNameMap[suggested]) : "";
+        primaryBtn = '<button type="button" class="' + cardBtnCls + '" data-ag-act="approve">' + (isCompact ? "Approve" : ("Approve " + esc(suggested + shortName))) + "</button>";
+      } else if (g.has_de_minimis_flag || flagsJoined.includes("de_minimis")) {
+        primaryBtn = '<button type="button" class="' + cardBtnCls + '" data-ag-act="approve">Approve</button>';
+      }
+
+      const selfBankCodes = new Set(txns.map((t) => t.bank_account_code).filter(Boolean));
+      const checkedAttr = STATE.agentSelectedIdx.has(idx) ? " checked" : "";
+      const confText = g.suggestion_source === "llm" && g.confidence != null
+        ? ("AI " + Math.round(Number(g.confidence) * 100) + "% conf")
+        : "";
+
+      if (isCompact) {
+        const compactMeta = [
+          txns.length + " txn" + (txns.length === 1 ? "" : "s"),
+          confText,
+        ].filter(Boolean).join(" \u00b7 ");
+        return (
+          '<div class="decision-card decision-compact-row" data-ag-idx="' + idx + '">' +
+            '<input type="checkbox" class="decision-check" data-ag-check="' + idx + '" aria-label="Select ' + esc(g.norm_payee || "payee") + '"' + checkedAttr + " />" +
+            '<div class="decision-compact-main">' +
+              '<div class="decision-compact-payee">' + esc(g.norm_payee || "(Unnamed Payee)") + "</div>" +
+              '<div class="decision-compact-meta">' + esc(compactMeta || title) + "</div>" +
+            "</div>" +
+            '<div class="decision-compact-amt">' + esc(amtStr) + "</div>" +
+            '<select class="ag-acct-select" aria-label="Category">' + accountOptionsHtml(suggested, selfBankCodes) + "</select>" +
+            '<div class="decision-compact-acts">' +
+              primaryBtn +
+              (flagsJoined.includes("owner_draw") ? "" : '<button type="button" class="btn-pop-sec" data-ag-act="draw">Draw</button>') +
+              (flagsJoined.includes("transfer") || flagsJoined.includes("card_payment") ? "" : '<button type="button" class="btn-pop-sec" data-ag-act="transfer">Xfer</button>') +
+            "</div>" +
+          "</div>"
+        );
       }
 
       const note = g.reason || g.guardrail_reason || (txns.length + " transaction" + (txns.length === 1 ? "" : "s") + " grouped under this payee.");
@@ -3835,7 +5096,7 @@
         txns.length + " txn" + (txns.length === 1 ? "" : "s"),
         dateSpan,
         acctTags.join(", "),
-        g.suggestion_source === "llm" && g.confidence != null ? ("AI " + Math.round(Number(g.confidence) * 100) + "% conf") : "",
+        confText,
         receiptCount > 0 ? (receiptCount + " receipt" + (receiptCount === 1 ? "" : "s")) : "",
       ].filter(Boolean);
 
@@ -3843,8 +5104,8 @@
         const ev = t.evidence || {};
         const src = ev.source_citation || ev.source_file || "";
         const rcList = (ev.receipts || []).map((rc) => rc.filename || ("Receipt #" + rc.receipt_id)).join(", ");
-        const bankLbl = (t.bank_kind === "credit_card" ? "Card" : "Bank") + (t.bank_account_code ? (" · " + t.bank_account_code) : "");
-        const srcCell = [src, rcList ? ("Receipt: " + rcList) : ""].filter(Boolean).join(" · ") || "—";
+        const bankLbl = (t.bank_kind === "credit_card" ? "Card" : "Bank") + (t.bank_account_code ? (" \u00b7 " + t.bank_account_code) : "");
+        const srcCell = [src, rcList ? ("Receipt: " + rcList) : ""].filter(Boolean).join(" \u00b7 ") || "\u2014";
         return (
           "<tr>" +
             "<td class=\"mono\">" + esc(t.txn_date || "") + "</td>" +
@@ -3875,17 +5136,21 @@
       return (
         '<div class="decision-card" data-ag-idx="' + idx + '">' +
           '<div class="decision-top">' +
-            '<span class="decision-payee">' + esc(g.norm_payee || "(Unnamed Payee)") + "</span>" +
+            '<label class="decision-check-wrap">' +
+              '<input type="checkbox" class="decision-check" data-ag-check="' + idx + '" aria-label="Select ' + esc(g.norm_payee || "payee") + '"' + checkedAttr + " />" +
+              '<span class="decision-payee">' + esc(g.norm_payee || "(Unnamed Payee)") + "</span>" +
+              '<span class="decision-txn-count">' + txns.length + " txn" + (txns.length === 1 ? "" : "s") + "</span>" +
+            "</label>" +
             '<span class="decision-amt">' + esc(amtStr) + "</span>" +
           "</div>" +
           '<div class="decision-meta-row">' +
-            '<span class="paper-pill warn">' + esc(title) + "</span>" +
-            '<span class="decision-meta-text">' + esc(metaParts.join(" · ")) + "</span>" +
+            '<span class="paper-pill ' + (suggested ? "ok" : "warn") + '">' + esc(title) + "</span>" +
+            '<span class="decision-meta-text">' + esc(metaParts.slice(1).join(" \u00b7 ")) + "</span>" +
           "</div>" +
           '<div class="decision-reason">' + esc(note) + "</div>" +
           detailsHtml +
           '<div class="decision-controls">' +
-            '<select class="ag-acct-select" aria-label="Category">' + accountOptionsHtml(suggested) + "</select>" +
+            '<select class="ag-acct-select" aria-label="Category">' + accountOptionsHtml(suggested, selfBankCodes) + "</select>" +
             primaryBtn +
             (flagsJoined.includes("owner_draw") ? "" : '<button type="button" class="btn-pop-sec" data-ag-act="draw">Owner Draw</button>') +
             (flagsJoined.includes("transfer") || flagsJoined.includes("card_payment") ? "" : '<button type="button" class="btn-pop-sec" data-ag-act="transfer">Transfer</button>') +
@@ -3894,30 +5159,188 @@
         "</div>"
       );
     }).join("");
-    const moreNote = groups.length > 8
-      ? '<p class="hint mt-10">Showing 8 of ' + esc(groups.length) + ' payee groups needing review. Approve cards above or switch to <strong>Classic View → Statements &amp; Review</strong> to view all ' + esc(groups.length) + ".</p>"
-      : "";
-    list.innerHTML = cardsHtml + moreNote;
+
+    const remaining = filtered.length - shown.length;
+    let footerBar = "";
+    if (remaining > 0) {
+      const nextStep = Math.min(25, remaining);
+      footerBar =
+        '<div class="decision-more-bar">' +
+          '<span class="decision-more-text">Showing <strong>' + shown.length + "</strong> of <strong>" + filtered.length + "</strong> payee groups.</span>" +
+          '<div class="decision-more-actions">' +
+            '<button type="button" class="btn-pop-sec" data-ag-more="25">Show ' + nextStep + " More</button>" +
+            '<button type="button" class="btn-pop-sec" data-ag-more="all">Show All (' + filtered.length + ")</button>" +
+            '<button type="button" class="btn-pop-sec" data-ag-more="classic">Open Full Table</button>' +
+          "</div>" +
+        "</div>";
+    } else if (filtered.length > 12) {
+      footerBar =
+        '<div class="decision-more-bar">' +
+          '<span class="decision-more-text">Showing all <strong>' + filtered.length + "</strong> payee groups.</span>" +
+          '<div class="decision-more-actions">' +
+            '<button type="button" class="btn-pop-sec" data-ag-more="collapse">Show Fewer</button>' +
+            '<button type="button" class="btn-pop-sec" data-ag-more="classic">Open Full Table</button>' +
+          "</div>" +
+        "</div>";
+    }
+    list.innerHTML = cardsHtml + footerBar;
+  }
+
+  function renderBriefMarkdownSafe(rawText) {
+    const lines = String(rawText || "").replace(/\r\n/g, "\n").split("\n");
+    const out = [];
+    let inList = false;
+    function inlineBold(str) {
+      return esc(str).replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>");
+    }
+    lines.forEach((rawLine) => {
+      const line = rawLine.trim();
+      if (!line) {
+        if (inList) { out.push("</ul>"); inList = false; }
+        return;
+      }
+      const headingMatch = line.match(/^(?:#{1,3}\s+|\*\*)([^*]+?)(?:\*\*:?|:)?$/);
+      if (headingMatch && !line.startsWith("-") && !line.startsWith("* ")) {
+        if (inList) { out.push("</ul>"); inList = false; }
+        out.push("<h4>" + esc(headingMatch[1].replace(/:$/, "").trim()) + "</h4>");
+        return;
+      }
+      if (line.startsWith("- ") || line.startsWith("* ") || line.startsWith("\u2022 ")) {
+        if (!inList) { out.push("<ul>"); inList = true; }
+        out.push("<li>" + inlineBold(line.slice(2).trim()) + "</li>");
+        return;
+      }
+      if (inList) { out.push("</ul>"); inList = false; }
+      out.push("<p>" + inlineBold(line) + "</p>");
+    });
+    if (inList) out.push("</ul>");
+    return out.join("");
+  }
+
+  function renderClientWriteupBrief() {
+    const briefCard = $("agent-brief-card");
+    const batchesCount = ((STATE.workspaceDetail && STATE.workspaceDetail.batches) || []).length;
+    if (briefCard) {
+      briefCard.classList.toggle("hidden", batchesCount === 0);
+    }
+    if (batchesCount === 0) return;
+
+    const bodyEl = $("ag-brief-body");
+    const metaPill = $("ag-brief-meta-pill");
+    const genBtn = $("ag-btn-brief-generate");
+    const editBtn = $("ag-btn-brief-edit");
+    const copyBtn = $("ag-btn-brief-copy");
+    const toggleBtn = $("ag-btn-brief-toggle");
+    const editWrap = $("ag-brief-edit-wrap");
+    const statusEl = $("ag-brief-status");
+    if (!bodyEl) return;
+
+    const brief = (STATE.workspaceDetail && STATE.workspaceDetail.writeup_brief) || { exists: false };
+    const hasBrief = Boolean(brief && brief.exists && brief.text);
+    if (briefCard) {
+      briefCard.classList.toggle("client-brief-empty", !hasBrief && !STATE.briefEditing);
+    }
+
+    if (genBtn && !STATE.briefGenerating) {
+      genBtn.textContent = hasBrief ? "Refresh Write-Up" : "Generate Write-Up";
+      genBtn.disabled = !STATE.llmReady;
+    }
+    if (editBtn) editBtn.classList.toggle("hidden", !hasBrief || STATE.briefEditing);
+    if (copyBtn) copyBtn.classList.toggle("hidden", !hasBrief);
+    if (toggleBtn) {
+      toggleBtn.classList.toggle("hidden", !hasBrief);
+      toggleBtn.textContent = STATE.briefCollapsed ? "Show" : "Hide";
+    }
+    if (metaPill) {
+      if (hasBrief) {
+        const srcTag = brief.source === "cpa_edited"
+          ? "CPA Notes"
+          : (brief.model ? friendlyModelLabel(brief.model) : "Local AI");
+        const datePart = brief.updated_at ? String(brief.updated_at).slice(0, 10) : "";
+        metaPill.textContent = datePart ? (srcTag + " \u00b7 " + datePart) : srcTag;
+        metaPill.className = "paper-pill ok";
+      } else {
+        metaPill.textContent = STATE.llmReady ? "Ready to Generate" : "Local AI Off";
+        metaPill.className = "paper-pill info";
+      }
+    }
+    if (editWrap) editWrap.classList.toggle("hidden", !STATE.briefEditing);
+    if (statusEl && !STATE.briefGenerating && !statusEl.dataset.keep) {
+      statusEl.classList.add("hidden");
+    }
+
+    if (STATE.briefEditing) {
+      bodyEl.classList.add("hidden");
+      return;
+    }
+    if (hasBrief && STATE.briefCollapsed) {
+      bodyEl.classList.add("hidden");
+      return;
+    }
+    bodyEl.classList.remove("hidden");
+    if (hasBrief) {
+      bodyEl.innerHTML = renderBriefMarkdownSafe(brief.text);
+    } else {
+      bodyEl.innerHTML =
+        '<span class="hint">Click <strong>Generate Write-Up</strong> to have your private local AI summarize this client&apos;s statements, tie-outs, uploaded documents, key flags, and next CPA steps.</span>';
+    }
+  }
+
+  function renderClientSetupHeroCard() {
+    const card = $("agent-client-setup-card");
+    if (!card) return;
+    if (!STATE.activeSlug || !STATE.workspaceDetail) {
+      card.classList.add("hidden");
+      return;
+    }
+    const ws = STATE.workspaceDetail.workspace || {};
+    const ctx = STATE.workspaceDetail.client_context || {};
+    const hasCtx = Boolean((ctx.business_summary || "").trim() || (ctx.industry || ws.industry || "").trim());
+    const dismissed = Boolean(STATE.clientSetupDismissed && STATE.clientSetupDismissed[STATE.activeSlug]);
+    if (hasCtx || dismissed) {
+      card.classList.add("hidden");
+      return;
+    }
+    card.classList.remove("hidden");
+    const cname = ws.display_name || STATE.activeSlug;
+    if ($("ag-setup-client-name")) $("ag-setup-client-name").textContent = cname;
+    STATE.setupHeroMix = ctx.account_mix || STATE.setupHeroMix || "business_only";
+    document.querySelectorAll("#ag-setup-mix-pills [data-setup-mix]").forEach((b) => {
+      b.classList.toggle("active", b.dataset.setupMix === STATE.setupHeroMix);
+    });
+    const sumVal = ($("ag-setup-summary") && $("ag-setup-summary").value) || "";
+    renderAiAssumptionPreview($("ag-setup-assumption-preview"), cname, STATE.setupHeroMix, "", sumVal);
   }
 
   async function refreshAgentWorkspace() {
     if (!STATE.activeSlug || !STATE.workspaceDetail) return;
+    renderClientSetupHeroCard();
+    renderClientWriteupBrief();
     const d = STATE.workspaceDetail;
     const w = d.workspace || {};
     const c = d.counts || {};
     const bas = d.bank_accounts || [];
 
-    // Populate agent bank account dropdown
+    // Populate agent bank account dropdown (Auto-detect first so mixed folders route cleanly)
     const sel = $("ag-bank-account");
     if (sel) {
-      sel.innerHTML = bas.length
-        ? bas.map((b) => '<option value="' + esc(b.id) + '">' + esc(b.account_code + " · " + (b.institution || b.account_name || b.kind) + (b.last4 ? " (••" + b.last4 + ")" : "")) + "</option>").join("")
-        : '<option value="__auto_checking__">1010 · Operating Checking (auto-create)</option>';
+      const prevVal = sel.value || "auto";
+      const optsHtml =
+        '<option value="auto">Auto-detect account (Recommended — sorts Checking &amp; Credit Cards)</option>' +
+        bas.map((b) => '<option value="' + esc(b.id) + '">' + esc(b.account_code + " · " + (b.institution || b.account_name || b.kind) + (b.last4 ? " (••" + b.last4 + ")" : "")) + "</option>").join("");
+      sel.innerHTML = optsHtml;
+      if (Array.from(sel.options).some((o) => o.value === prevVal)) {
+        sel.value = prevVal;
+      } else {
+        sel.value = "auto";
+      }
     }
 
     const ty = String(w.tax_year || 2026);
     $("ag-report-year").value = ty === "2025" ? "2025" : "2026";
-    $("ag-report-heading").textContent = (w.display_name || STATE.activeSlug) + " — Live Reports";
+    $("ag-report-heading").textContent =
+      (w.display_name || STATE.activeSlug) + (AGENT_REPORT === "documents" ? " — Documents Vault" : " — Live Reports");
+    updateDocumentCountBadges(d.documents_count != null ? d.documents_count : (d.batches || []).length);
 
     // Update 4-step progress strip & honest tie-out pill
     const firmRow = STATE.workspaces.find((x) => x.slug === STATE.activeSlug) || {};
@@ -3972,19 +5395,29 @@
         step1Sub = tiedCount + (tiedCount === 1 ? " statement tied out" : " statements tied out");
       }
     }
-    $("ag-step-1").className = "agent-step " + (tiedCount > 0 && varianceCount === 0 && previewCount === 0 ? "done" : "active");
+    $("ag-step-1").className = "agent-step agent-step-clickable " + (tiedCount > 0 && varianceCount === 0 && previewCount === 0 ? "done" : "active");
     $("ag-step-1-sub").textContent = step1Sub;
-    // Auto-show import card only for brand-new workspaces with 0 statements
+    // Smart Auto-Compact Upload Chute: giant dropzone at 0 statements, sleek 1-line bar once files are loaded
     const impCard = $("agent-import-card");
-    if (impCard && batches === 0) impCard.classList.remove("hidden");
-    $("ag-step-2").className = "agent-step " + (needs === 0 && batches > 0 ? "done" : (needs > 0 ? "active" : ""));
-    $("ag-step-2-sub").textContent = needs === 0 ? "All reviewed" : needs + " items left";
-    $("ag-step-3").className = "agent-step " + (unrec === 0 && batches > 0 ? "done" : "");
+    if (impCard) {
+      impCard.classList.remove("hidden");
+      const shouldCompact = batches > 0 && !STATE.chuteExpandedManual;
+      impCard.classList.toggle("chute-compact", shouldCompact);
+      const closeImpEl = $("ag-btn-close-import");
+      if (closeImpEl) closeImpEl.textContent = shouldCompact ? "Expand" : "Compact";
+    }
+    $("ag-step-2").className = "agent-step agent-step-clickable " + (needs === 0 && batches > 0 ? "done" : (needs > 0 ? "active" : ""));
+    $("ag-step-2-sub").textContent = needs === 0 ? "All reviewed" : needs + " txns left";
+    $("ag-step-3").className = "agent-step agent-step-clickable " + (unrec === 0 && batches > 0 ? "done" : "");
     $("ag-step-3-sub").textContent = unrec === 0 ? "Reconciled" : unrec + " batches open";
-    $("ag-step-4").className = "agent-step " + (needs === 0 && unrec === 0 && batches > 0 ? "done" : "");
+    $("ag-step-4").className = "agent-step agent-step-clickable " + (needs === 0 && unrec === 0 && batches > 0 ? "done" : "");
     $("ag-step-4-sub").textContent = w9Miss > 0 ? w9Miss + " W-9 missing" : "Ready to export";
     $("ag-w9-pill").textContent = w9Miss > 0 ? w9Miss + " Missing W-9" : "W-9s Complete";
     $("ag-w9-pill").className = "paper-pill " + (w9Miss > 0 ? "warn" : "ok");
+    const binderBtn = $("ag-btn-build-packet");
+    if (binderBtn) {
+      binderBtn.className = (needs === 0 && unrec === 0 && batches > 0) ? "btn-pop" : "btn-pop-emerald";
+    }
 
     // Fetch needs_review queue for plain-English decision cards
     try {
@@ -3997,11 +5430,47 @@
     await refreshAgentReport();
   }
 
+  function _syncVersionLabels() {
+    const ver = STATE.appVersion ? ("v" + STATE.appVersion) : "";
+    const prefVer = $("pref-app-version");
+    if (prefVer && ver) prefVer.textContent = ver;
+    const menuBtn = $("btn-check-updates");
+    if (menuBtn && ver && !menuBtn.disabled) {
+      menuBtn.textContent = "Check for Updates (" + ver + ")";
+    }
+  }
+
+  function applyTextSize(size, opts) {
+    const clean = (size === "large" || size === "xlarge") ? size : "normal";
+    document.documentElement.classList.toggle("text-size-large", clean === "large");
+    document.documentElement.classList.toggle("text-size-xlarge", clean === "xlarge");
+    document.body.classList.remove("text-size-large", "text-size-xlarge");
+    if ($("pref-text-size")) $("pref-text-size").value = clean;
+    try {
+      localStorage.setItem("local_cpa_text_size", clean);
+    } catch (_e) {}
+    if (opts && opts.persist) {
+      api("/api/preferences", { text_size: clean })
+        .then((saved) => {
+          if (saved && typeof saved === "object") {
+            STATE.preferences = Object.assign({}, STATE.preferences, saved);
+          }
+        })
+        .catch(() => {});
+    }
+  }
+
   function applyTheme(theme) {
-    const isDark = theme === "dark";
+    const isDark = theme !== "light";
     document.body.classList.toggle("theme-dark", isDark);
+    document.documentElement.setAttribute("data-theme", isDark ? "dark" : "light");
     const tbtn = $("btn-toggle-theme");
-    if (tbtn) tbtn.textContent = isDark ? "Light Mode" : "Dark Mode";
+    if (tbtn) {
+      const label = isDark ? "Switch to Light Mode" : "Switch to Dark Mode";
+      tbtn.setAttribute("aria-label", label);
+      tbtn.title = label;
+      tbtn.setAttribute("aria-pressed", isDark ? "true" : "false");
+    }
     try {
       localStorage.setItem("local_cpa_theme", isDark ? "dark" : "light");
     } catch (_e) {
@@ -4010,13 +5479,41 @@
   }
 
   function bindAgentEvents() {
-    let savedTheme = "light";
+    let savedTheme = "dark";
     try {
-      savedTheme = localStorage.getItem("local_cpa_theme") || "light";
+      savedTheme = localStorage.getItem("local_cpa_theme") || "dark";
     } catch (_e) {
-      savedTheme = "light";
+      savedTheme = "dark";
     }
     applyTheme(savedTheme);
+    if (typeof MutationObserver === "function") {
+      const themeObs = new MutationObserver(() => {
+        const attr = document.documentElement.getAttribute("data-theme");
+        if (attr === "light" || attr === "dark") {
+          const wantDark = attr === "dark";
+          if (document.body.classList.contains("theme-dark") !== wantDark) {
+            document.body.classList.toggle("theme-dark", wantDark);
+            const tbtn = $("btn-toggle-theme");
+            if (tbtn) {
+              const label = wantDark ? "Switch to Light Mode" : "Switch to Dark Mode";
+              tbtn.setAttribute("aria-label", label);
+              tbtn.title = label;
+              tbtn.setAttribute("aria-pressed", wantDark ? "true" : "false");
+            }
+          }
+        }
+      });
+      themeObs.observe(document.documentElement, { attributes: true, attributeFilter: ["data-theme"] });
+    }
+    try {
+      applyTextSize(localStorage.getItem("local_cpa_text_size") || "normal");
+    } catch (_e) {
+      applyTextSize("normal");
+    }
+    const textSizeSel = $("pref-text-size");
+    if (textSizeSel) {
+      textSizeSel.addEventListener("change", () => applyTextSize(textSizeSel.value, { persist: true }));
+    }
     const themeBtn = $("btn-toggle-theme");
     if (themeBtn) {
       themeBtn.addEventListener("click", () => {
@@ -4029,6 +5526,10 @@
       toggleBtn.addEventListener("click", () => {
         setViewMode(AGENT_VIEW_MODE === "agent" ? "classic" : "agent");
       });
+    }
+    const backWsBtn = $("btn-back-to-workspace");
+    if (backWsBtn) {
+      backWsBtn.addEventListener("click", () => setViewMode("agent"));
     }
     const topbarMenu = $("topbar-menu");
     if (topbarMenu) {
@@ -4074,23 +5575,920 @@
     const closeImpBtn = $("ag-btn-close-import");
     const impCardEl = $("agent-import-card");
     if (toggleImpBtn && impCardEl) {
-      toggleImpBtn.addEventListener("click", () => impCardEl.classList.toggle("hidden"));
+      toggleImpBtn.addEventListener("click", (e) => {
+        e.stopPropagation();
+        STATE.agentDecisionsExpanded = false;
+        _syncDecisionsExpandedUI();
+        STATE.chuteExpandedManual = true;
+        impCardEl.classList.remove("hidden", "chute-compact");
+        if (closeImpBtn) closeImpBtn.textContent = "Compact";
+        if (typeof impCardEl.scrollIntoView === "function") {
+          impCardEl.scrollIntoView({ behavior: "smooth", block: "nearest" });
+        }
+      });
     }
     if (closeImpBtn && impCardEl) {
-      closeImpBtn.addEventListener("click", () => impCardEl.classList.add("hidden"));
+      closeImpBtn.addEventListener("click", () => {
+        const isComp = impCardEl.classList.contains("chute-compact");
+        STATE.chuteExpandedManual = isComp;
+        impCardEl.classList.toggle("chute-compact", !isComp);
+        closeImpBtn.textContent = isComp ? "Compact" : "Expand";
+      });
     }
 
-    // Dropzone click, keyboard, and drag-and-drop file selection
+    // Inline Front-and-Center Client Setup Hero actions
+    const mixPills = $("ag-setup-mix-pills");
+    if (mixPills) {
+      mixPills.addEventListener("click", (e) => {
+        const b = e.target.closest("button[data-setup-mix]");
+        if (!b) return;
+        STATE.setupHeroMix = b.dataset.setupMix || "business_only";
+        mixPills.querySelectorAll("button[data-setup-mix]").forEach((x) => {
+          x.classList.toggle("active", x === b);
+        });
+        const cname = (STATE.workspaceDetail && STATE.workspaceDetail.workspace && STATE.workspaceDetail.workspace.display_name) || STATE.activeSlug;
+        renderAiAssumptionPreview($("ag-setup-assumption-preview"), cname, STATE.setupHeroMix, "", ($("ag-setup-summary") && $("ag-setup-summary").value) || "");
+      });
+    }
+    const heroSum = $("ag-setup-summary");
+    if (heroSum) {
+      heroSum.addEventListener("input", () => {
+        const cname = (STATE.workspaceDetail && STATE.workspaceDetail.workspace && STATE.workspaceDetail.workspace.display_name) || STATE.activeSlug;
+        renderAiAssumptionPreview($("ag-setup-assumption-preview"), cname, STATE.setupHeroMix, "", heroSum.value);
+      });
+    }
+    async function openVoiceInstallInSetup() {
+      if ($("modal-preferences") && !$("modal-preferences").classList.contains("hidden")) {
+        closeModal("modal-preferences", { skipRestoreFocus: true, preserveReturnFocus: true });
+      }
+      const setupPromise = openSetupModal("local", { showInstaller: true });
+      const revealVoiceDetails = () => {
+        STATE.setupShowInstaller = true;
+        renderSetupActiveConnectionCard();
+        const vDet = $("setup-voice-details");
+        if (vDet) {
+          vDet.open = true;
+          if (typeof vDet.scrollIntoView === "function") {
+            vDet.scrollIntoView({ behavior: "smooth", block: "nearest" });
+          }
+        }
+      };
+      revealVoiceDetails();
+      setTimeout(revealVoiceDetails, 80);
+      await setupPromise;
+      revealVoiceDetails();
+    }
+
+    const heroSkip = $("ag-btn-setup-skip");
+    if (heroSkip) {
+      heroSkip.addEventListener("click", () => {
+        if (STATE.activeSlug) STATE.clientSetupDismissed[STATE.activeSlug] = true;
+        renderClientSetupHeroCard();
+        if (STATE.queueData) renderAgentDecisions(STATE.queueData);
+      });
+    }
+    const heroVoiceBtn = $("ag-btn-setup-voice-install");
+    if (heroVoiceBtn) {
+      heroVoiceBtn.addEventListener("click", () => {
+        openVoiceInstallInSetup();
+      });
+    }
+    const heroSave = $("ag-btn-setup-save");
+    if (heroSave) {
+      heroSave.addEventListener("click", async () => {
+        if (!STATE.activeSlug) return;
+        const stBox = $("ag-setup-status");
+        const rawNote = ($("ag-setup-summary") && $("ag-setup-summary").value.trim()) || "";
+        const cname = (STATE.workspaceDetail && STATE.workspaceDetail.workspace && STATE.workspaceDetail.workspace.display_name) || STATE.activeSlug;
+        heroSave.disabled = true;
+        heroSave.textContent = rawNote ? "Reading note & saving…" : "Saving…";
+        try {
+          let finalMix = STATE.setupHeroMix || "business_only";
+          let finalInd = "";
+          let finalSum = rawNote;
+          let flippedStrict = null;
+          let explain = "";
+          if (rawNote) {
+            const parsed = await api("/api/smb/client-context/parse-note", {
+              ramble_text: rawNote,
+              client_name: cname,
+              base_url: STATE.llmReady ? ($("classify-llm-url").value || $("llm-url").value).trim() : "",
+              model: STATE.llmReady ? ($("classify-llm-model").value || $("llm-model").value).trim() : "",
+              allow_private_lan: Boolean($("classify-allow-lan") && $("classify-allow-lan").checked),
+            });
+            if (parsed.account_mix && STATE.setupHeroMix === "business_only") finalMix = parsed.account_mix;
+            if (parsed.industry) finalInd = parsed.industry;
+            if (parsed.business_summary) finalSum = parsed.business_summary;
+            if (parsed.ai_strictness) flippedStrict = parsed.ai_strictness;
+            explain = parsed.changes_explained || "";
+          }
+          const savedCtx = await api("/api/smb/client-context", {
+            slug: STATE.activeSlug,
+            account_mix: finalMix,
+            industry: finalInd,
+            business_summary: finalSum || ("Configured as " + finalMix.replace("_", " ") + " account."),
+          });
+          if (flippedStrict) {
+            STATE.preferences = await api("/api/preferences", { ai_strictness: flippedStrict });
+          }
+          if (STATE.workspaceDetail) STATE.workspaceDetail.client_context = savedCtx;
+          if (stBox) stBox.classList.add("hidden");
+          renderClientSetupHeroCard();
+          if (STATE.queueData) renderAgentDecisions(STATE.queueData);
+          showBanner(
+            "Saved client context (" + finalMix.replace("_", " ") + ")" + (explain ? (" — " + explain) : "") + ".",
+            "ok"
+          );
+        } catch (err) {
+          if (stBox) {
+            stBox.className = "banner banner-err mt-10";
+            stBox.textContent = "Could not save context: " + err.message;
+            stBox.classList.remove("hidden");
+          }
+        } finally {
+          heroSave.disabled = false;
+          heroSave.textContent = "Auto-Configure & Save Context";
+        }
+      });
+    }
+
+    // Client Write-Up Brief actions (Generate / Refresh / Edit / Save / Copy / Hide)
+    const briefGenBtn = $("ag-btn-brief-generate");
+    const briefEditBtn = $("ag-btn-brief-edit");
+    const briefCopyBtn = $("ag-btn-brief-copy");
+    const briefToggleBtn = $("ag-btn-brief-toggle");
+    const briefSaveBtn = $("ag-btn-brief-save");
+    const briefCancelBtn = $("ag-btn-brief-cancel");
+
+    if (briefGenBtn) {
+      briefGenBtn.addEventListener("click", async () => {
+        if (!STATE.activeSlug || STATE.briefGenerating) return;
+        const stEl = $("ag-brief-status");
+        STATE.briefGenerating = true;
+        STATE.briefCollapsed = false;
+        STATE.briefEditing = false;
+        briefGenBtn.disabled = true;
+        briefGenBtn.textContent = "Writing brief…";
+        if (stEl) {
+          stEl.className = "banner banner-info mt-10";
+          stEl.textContent = "Reading verified accounts, tie-outs, documents, and pending payees with your local AI…";
+          stEl.classList.remove("hidden");
+        }
+        try {
+          const reqSlug = STATE.activeSlug;
+          const res = await api("/api/smb/writeup-brief/generate", {
+            slug: reqSlug,
+            base_url: ($("classify-llm-url").value || $("llm-url").value).trim(),
+            model: ($("classify-llm-model").value || $("llm-model").value).trim(),
+            allow_private_lan: Boolean($("classify-allow-lan") && $("classify-allow-lan").checked),
+          });
+          if (STATE.activeSlug === reqSlug && STATE.workspaceDetail) {
+            STATE.workspaceDetail.writeup_brief = res;
+          }
+          if (stEl) stEl.classList.add("hidden");
+        } catch (err) {
+          if (stEl) {
+            stEl.className = "banner banner-err mt-10";
+            stEl.textContent = "Could not generate write-up: " + err.message;
+            stEl.classList.remove("hidden");
+          }
+        } finally {
+          STATE.briefGenerating = false;
+          renderClientWriteupBrief();
+        }
+      });
+    }
+    if (briefEditBtn) {
+      briefEditBtn.addEventListener("click", () => {
+        const brief = (STATE.workspaceDetail && STATE.workspaceDetail.writeup_brief) || {};
+        if ($("ag-brief-textarea")) $("ag-brief-textarea").value = brief.text || "";
+        STATE.briefEditing = true;
+        STATE.briefCollapsed = false;
+        renderClientWriteupBrief();
+        if ($("ag-brief-textarea")) $("ag-brief-textarea").focus();
+      });
+    }
+    if (briefCancelBtn) {
+      briefCancelBtn.addEventListener("click", () => {
+        STATE.briefEditing = false;
+        renderClientWriteupBrief();
+      });
+    }
+    if (briefSaveBtn) {
+      briefSaveBtn.addEventListener("click", async () => {
+        if (!STATE.activeSlug) return;
+        const txt = ($("ag-brief-textarea") && $("ag-brief-textarea").value) || "";
+        briefSaveBtn.disabled = true;
+        try {
+          const saved = await api("/api/smb/writeup-brief/save", { slug: STATE.activeSlug, text: txt });
+          if (STATE.workspaceDetail) STATE.workspaceDetail.writeup_brief = saved;
+          STATE.briefEditing = false;
+          renderClientWriteupBrief();
+        } catch (err) {
+          const stEl = $("ag-brief-status");
+          if (stEl) {
+            stEl.className = "banner banner-err mt-10";
+            stEl.textContent = "Save failed: " + err.message;
+            stEl.classList.remove("hidden");
+          }
+        } finally {
+          briefSaveBtn.disabled = false;
+        }
+      });
+    }
+    if (briefCopyBtn) {
+      briefCopyBtn.addEventListener("click", async () => {
+        const brief = (STATE.workspaceDetail && STATE.workspaceDetail.writeup_brief) || {};
+        if (!brief.text) return;
+        const ok = await copyTextToClipboard(brief.text);
+        const orig = briefCopyBtn.textContent;
+        briefCopyBtn.textContent = ok ? "Copied!" : "Copy failed";
+        setTimeout(() => { briefCopyBtn.textContent = orig; }, 1400);
+      });
+    }
+    if (briefToggleBtn) {
+      briefToggleBtn.addEventListener("click", () => {
+        STATE.briefCollapsed = !STATE.briefCollapsed;
+        renderClientWriteupBrief();
+      });
+    }
+
+    // Make all 4 top workflow step cards clickable navigation shortcuts
+    function bindStepCard(stepId, handler) {
+      const el = $(stepId);
+      if (!el) return;
+      el.addEventListener("click", (e) => {
+        if (e.target && e.target.closest("button")) return;
+        handler();
+      });
+      el.addEventListener("keydown", (e) => {
+        if (e.key === "Enter" || e.key === " ") {
+          e.preventDefault();
+          handler();
+        }
+      });
+    }
+    bindStepCard("ag-step-1", () => {
+      STATE.agentDecisionsExpanded = false;
+      _syncDecisionsExpandedUI();
+      STATE.chuteExpandedManual = true;
+      if (impCardEl) impCardEl.classList.remove("hidden", "chute-compact");
+      if (closeImpBtn) closeImpBtn.textContent = "Compact";
+      const docTab = $("ag-tab-documents");
+      if (docTab) docTab.click();
+      if (impCardEl && typeof impCardEl.scrollIntoView === "function") {
+        impCardEl.scrollIntoView({ behavior: "smooth", block: "nearest" });
+      }
+    });
+    bindStepCard("ag-step-2", () => {
+      STATE.agentDecisionsExpanded = !STATE.agentDecisionsExpanded;
+      if (STATE.agentDecisionsExpanded) STATE.agentDecisionLimit = Math.max(50, STATE.agentDecisionLimit || 50);
+      _syncDecisionsExpandedUI();
+      if (STATE.queueData) renderAgentDecisions(STATE.queueData);
+      const decCard = $("agent-decisions-card");
+      if (decCard && typeof decCard.scrollIntoView === "function") {
+        decCard.scrollIntoView({ behavior: "smooth", block: "start" });
+      }
+    });
+    bindStepCard("ag-step-3", () => {
+      setViewMode("classic");
+      switchTab("reconcile");
+    });
+    bindStepCard("ag-step-4", () => {
+      STATE.agentDecisionsExpanded = false;
+      _syncDecisionsExpandedUI();
+      const agGridEl = $("agent-grid");
+      if (agGridEl) agGridEl.classList.remove("reports-collapsed");
+      const expandRepBtn = $("ag-btn-expand-reports");
+      if (expandRepBtn) expandRepBtn.classList.add("hidden");
+      const rightPane = $("agent-right-pane");
+      if (rightPane) rightPane.classList.remove("hidden");
+      const targetCard = $("agent-binder-card") || rightPane;
+      if (targetCard) {
+        targetCard.classList.remove("hidden");
+        if (typeof targetCard.scrollIntoView === "function") {
+          targetCard.scrollIntoView({ behavior: "smooth", block: "nearest" });
+        }
+      }
+    });
+
+    // Expand / Compact toggles in Decisions header
+    const expDecBtn = $("ag-btn-expand-decisions");
+    if (expDecBtn) {
+      expDecBtn.addEventListener("click", () => {
+        STATE.agentDecisionsExpanded = !STATE.agentDecisionsExpanded;
+        if (STATE.agentDecisionsExpanded) STATE.agentDecisionLimit = Math.max(50, STATE.agentDecisionLimit || 50);
+        _syncDecisionsExpandedUI();
+        if (STATE.queueData) renderAgentDecisions(STATE.queueData);
+      });
+    }
+    const cmpDecBtn = $("ag-btn-compact-toggle");
+    if (cmpDecBtn) {
+      cmpDecBtn.addEventListener("click", () => {
+        STATE.agentDecisionCompact = !STATE.agentDecisionCompact;
+        _syncDecisionsExpandedUI();
+        if (STATE.queueData) renderAgentDecisions(STATE.queueData);
+      });
+    }
+
+    // Batch-approve selection & action controls
+    const btnSelHigh = $("ag-btn-select-high-conf");
+    if (btnSelHigh) {
+      btnSelHigh.addEventListener("click", () => {
+        const shown = STATE._lastShownDecisions || [];
+        shown.forEach((x) => {
+          if (x.g.confidence != null && Number(x.g.confidence) >= 0.9) {
+            STATE.agentSelectedIdx.add(x.origIdx);
+          }
+        });
+        if (STATE.queueData) renderAgentDecisions(STATE.queueData);
+      });
+    }
+    const btnSelAll = $("ag-btn-select-all");
+    if (btnSelAll) {
+      btnSelAll.addEventListener("click", () => {
+        const decListEl = $("ag-decision-list");
+        const shown = STATE._lastShownDecisions || [];
+        shown.forEach((x) => {
+          const g = x.g;
+          if (!g) return;
+          const cardEl = decListEl ? decListEl.querySelector('.decision-card[data-ag-idx="' + x.origIdx + '"]') : null;
+          const selEl = cardEl ? cardEl.querySelector(".ag-acct-select") : null;
+          const chosenAcct = selEl ? selEl.value : (g.suggested_account_code || "");
+          const flagsJoined = (g.guardrail_flags || []).join(" ").toLowerCase();
+          const isTransfer = g.paired_count > 0 || flagsJoined.includes("transfer") || flagsJoined.includes("card_payment");
+          const isDraw = chosenAcct === "3200" || chosenAcct === "3100" || (!chosenAcct && (flagsJoined.includes("owner_draw") || flagsJoined.includes("commingled")));
+          if (isTransfer || isDraw || Boolean(chosenAcct)) {
+            STATE.agentSelectedIdx.add(x.origIdx);
+          }
+        });
+        if (STATE.queueData) renderAgentDecisions(STATE.queueData);
+      });
+    }
+    const btnSelNone = $("ag-btn-select-none");
+    if (btnSelNone) {
+      btnSelNone.addEventListener("click", () => {
+        STATE.agentSelectedIdx = new Set();
+        if (STATE.queueData) renderAgentDecisions(STATE.queueData);
+      });
+    }
+    const btnApproveSel = $("ag-btn-approve-selected");
+    if (btnApproveSel) {
+      btnApproveSel.addEventListener("click", async () => {
+        if (!STATE.activeSlug || !STATE.agentSelectedIdx || STATE.agentSelectedIdx.size === 0) return;
+        const groups = (STATE.queueData && STATE.queueData.groups) || [];
+        const decListEl = $("ag-decision-list");
+        const items = [];
+        Array.from(STATE.agentSelectedIdx).forEach((idx) => {
+          const g = groups[idx];
+          if (!g) return;
+          const cardEl = decListEl ? decListEl.querySelector('.decision-card[data-ag-idx="' + idx + '"]') : null;
+          const selEl = cardEl ? cardEl.querySelector(".ag-acct-select") : null;
+          const chosenAcct = selEl ? selEl.value : (g.suggested_account_code || "");
+          const flagsJoined = (g.guardrail_flags || []).join(" ").toLowerCase();
+          const txns = g.transactions || [];
+          const tids = txns.map((t) => t.bank_txn_id);
+          if (g.paired_count > 0 || flagsJoined.includes("transfer") || flagsJoined.includes("card_payment")) {
+            items.push({
+              action: "transfer",
+              transactions: txns.filter((t) => t.status !== "posted").map((t) => ({
+                bank_txn_id: t.bank_txn_id,
+                paired_bank_txn_id: t.paired_bank_txn_id || null,
+              })),
+            });
+          } else if (chosenAcct === "3200" || chosenAcct === "3100" || (!chosenAcct && (flagsJoined.includes("owner_draw") || flagsJoined.includes("commingled")))) {
+            items.push({ action: "owner_draw", bank_txn_ids: tids });
+          } else if (chosenAcct) {
+            items.push({ action: "approve", bank_txn_ids: tids, target_account_code: chosenAcct });
+          }
+        });
+        const banner = $("ag-decision-banner");
+        if (!items.length) {
+          if (banner) {
+            banner.className = "banner banner-err mb-10";
+            banner.textContent = "None of the selected payees have a category chosen yet.";
+          }
+          return;
+        }
+        btnApproveSel.disabled = true;
+        btnApproveSel.textContent = "Approving...";
+        try {
+          const res = await api("/api/smb/review/approve-batch", {
+            slug: STATE.activeSlug,
+            items,
+            actor: (STATE.preferences && STATE.preferences.default_preparer) || currentReviewActor(),
+          });
+          STATE.agentSelectedIdx = new Set();
+          if (banner) {
+            banner.className = "banner banner-ok mb-10";
+            banner.textContent =
+              "Batch-approved " + (res.approved_groups || 0) + " payee group(s) (" +
+              (res.approved_txns || 0) + " txns) \u2014 ready to post." +
+              ((res.errors && res.errors.length) ? (" (" + res.errors.length + " skipped: " + res.errors[0] + ")") : "");
+          }
+          await selectWorkspace(STATE.activeSlug);
+        } catch (err) {
+          if (banner) {
+            banner.className = "banner banner-err mb-10";
+            banner.textContent = "Batch approve error: " + err.message;
+          }
+        } finally {
+          if (STATE.queueData) renderAgentDecisions(STATE.queueData);
+        }
+      });
+    }
+
+    // Preferences & Client Context modal wiring
+    async function openPreferencesModal(focusClientCtx) {
+      const statusBox = $("pref-status-banner");
+      if (statusBox) statusBox.classList.add("hidden");
+      try {
+        const prefs = await api("/api/preferences");
+        STATE.preferences = Object.assign({}, STATE.preferences, prefs || {});
+      } catch (_e) {
+        /* use cached */
+      }
+      const pr = STATE.preferences || {};
+      if ($("pref-auto-classify")) $("pref-auto-classify").checked = Boolean(pr.auto_classify_on_upload);
+      if ($("pref-speed-mode")) $("pref-speed-mode").value = pr.ai_speed_mode || "auto";
+      if ($("pref-strictness")) $("pref-strictness").value = pr.ai_strictness || "balanced";
+      if ($("pref-upload-sound")) $("pref-upload-sound").checked = pr.upload_sound !== false;
+      if ($("pref-preparer")) $("pref-preparer").value = pr.default_preparer || "cpa";
+      let savedTextSize = pr.text_size || "";
+      if (!savedTextSize) {
+        try {
+          savedTextSize = localStorage.getItem("local_cpa_text_size") || "normal";
+        } catch (_e) {
+          savedTextSize = "normal";
+        }
+      }
+      applyTextSize(savedTextSize);
+      _syncVersionLabels();
+
+      const ctxSec = $("pref-client-context-section");
+      if (ctxSec) {
+        if (STATE.activeSlug && STATE.workspaceDetail) {
+          ctxSec.classList.remove("hidden");
+          const ws = STATE.workspaceDetail.workspace || {};
+          const ctx = STATE.workspaceDetail.client_context || {};
+          if ($("pref-ctx-client-name")) $("pref-ctx-client-name").textContent = ws.display_name || STATE.activeSlug;
+          if ($("ctx-account-mix")) $("ctx-account-mix").value = ctx.account_mix || "business_only";
+          if ($("ctx-industry")) $("ctx-industry").value = ctx.industry || ws.industry || "";
+          if ($("ctx-business-summary")) $("ctx-business-summary").value = ctx.business_summary || "";
+          if ($("pref-delete-slug-hint")) $("pref-delete-slug-hint").textContent = STATE.activeSlug;
+          if ($("pref-delete-confirm-slug")) $("pref-delete-confirm-slug").value = "";
+          if ($("pref-danger-zone")) $("pref-danger-zone").open = false;
+          renderAiAssumptionPreview(
+            $("ctx-ai-assumption-preview"),
+            ws.display_name || STATE.activeSlug,
+            ctx.account_mix || "business_only",
+            ctx.industry || ws.industry || "",
+            ctx.business_summary || ""
+          );
+        } else {
+          ctxSec.classList.add("hidden");
+        }
+      }
+      openModal("modal-preferences");
+      if (focusClientCtx && $("ctx-account-mix")) {
+        $("ctx-account-mix").focus();
+      }
+    }
+
+    const openPrefBtn = $("btn-open-preferences");
+    if (openPrefBtn) openPrefBtn.addEventListener("click", () => openPreferencesModal(false));
+    const openCtxBtn = $("ag-btn-client-context");
+    if (openCtxBtn) openCtxBtn.addEventListener("click", () => openPreferencesModal(true));
+    const nudgeCtxBtn = $("ag-btn-context-nudge");
+    if (nudgeCtxBtn) {
+      nudgeCtxBtn.addEventListener("click", async () => {
+        await openPreferencesModal(true);
+        if ($("ctx-business-summary")) $("ctx-business-summary").focus();
+      });
+    }
+
+    // Live "What Local AI assumes" preview listeners in Preferences & New Client modals
+    function bindAssumptionLive(boxId, nameGetter, mixId, indId, sumId) {
+      const refresh = () => {
+        renderAiAssumptionPreview(
+          $(boxId),
+          nameGetter(),
+          $(mixId) ? $(mixId).value : "business_only",
+          $(indId) ? $(indId).value : "",
+          $(sumId) ? $(sumId).value : ""
+        );
+      };
+      [mixId, indId, sumId].forEach((id) => {
+        const el = $(id);
+        if (el) {
+          el.addEventListener("input", refresh);
+          el.addEventListener("change", refresh);
+        }
+      });
+      return refresh;
+    }
+    bindAssumptionLive(
+      "ctx-ai-assumption-preview",
+      () => (STATE.workspaceDetail && STATE.workspaceDetail.workspace && STATE.workspaceDetail.workspace.display_name) || STATE.activeSlug,
+      "ctx-account-mix",
+      "ctx-industry",
+      "ctx-business-summary"
+    );
+    const refreshNcPreview = bindAssumptionLive(
+      "nc-ai-assumption-preview",
+      () => ($("nc-name") && $("nc-name").value) || "",
+      "nc-account-mix",
+      "nc-industry",
+      "nc-business-summary"
+    );
+    if ($("nc-name")) $("nc-name").addEventListener("input", refreshNcPreview);
+    refreshNcPreview();
+
+    // Voice / Ramble -> Auto-Flip Settings handlers (both Preferences/Client Context & New Client)
+    async function runRambleParse({ textElId, mixElId, strictElId, indElId, btnElId, statusElId, previewBoxId, nameGetter }) {
+      const txtEl = $(textElId);
+      const btn = $(btnElId);
+      const stBox = $(statusElId);
+      const rawNote = (txtEl && txtEl.value.trim()) || "";
+      if (!rawNote) {
+        if (stBox) {
+          stBox.className = "banner banner-err mb-10";
+          stBox.textContent = "Speak or type a quick note about this client first.";
+          stBox.classList.remove("hidden");
+        }
+        return;
+      }
+      const origLabel = btn ? btn.textContent : "";
+      if (btn) {
+        btn.disabled = true;
+        btn.textContent = "Reading note & flipping settings…";
+      }
+      try {
+        const res = await api("/api/smb/client-context/parse-note", {
+          ramble_text: rawNote,
+          client_name: nameGetter(),
+          base_url: STATE.llmReady ? ($("classify-llm-url").value || $("llm-url").value).trim() : "",
+          model: STATE.llmReady ? ($("classify-llm-model").value || $("llm-model").value).trim() : "",
+          allow_private_lan: Boolean($("classify-allow-lan") && $("classify-allow-lan").checked),
+        });
+        if (mixElId && $(mixElId) && res.account_mix) $(mixElId).value = res.account_mix;
+        if (strictElId && $(strictElId) && res.ai_strictness) $(strictElId).value = res.ai_strictness;
+        if (indElId && $(indElId) && res.industry) $(indElId).value = res.industry;
+        if (txtEl && res.business_summary) txtEl.value = res.business_summary;
+        renderAiAssumptionPreview(
+          $(previewBoxId),
+          nameGetter(),
+          $(mixElId) ? $(mixElId).value : "business_only",
+          $(indElId) ? $(indElId).value : "",
+          txtEl ? txtEl.value : ""
+        );
+        if (stBox) {
+          stBox.className = "banner banner-ok mb-10";
+          stBox.textContent = "Updated from your note: " + (res.changes_explained || "Applied settings") + " — click Save to lock in.";
+          stBox.classList.remove("hidden");
+        }
+      } catch (err) {
+        if (stBox) {
+          stBox.className = "banner banner-err mb-10";
+          stBox.textContent = "Could not parse note: " + err.message;
+          stBox.classList.remove("hidden");
+        }
+      } finally {
+        if (btn) {
+          btn.disabled = false;
+          btn.textContent = origLabel;
+        }
+      }
+    }
+
+    const btnCtxEnableVoice = $("btn-ctx-enable-voice");
+    if (btnCtxEnableVoice) {
+      btnCtxEnableVoice.addEventListener("click", (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        openVoiceInstallInSetup();
+      });
+    }
+
+    const btnCtxParse = $("btn-ctx-parse-ramble");
+    if (btnCtxParse) {
+      btnCtxParse.addEventListener("click", () => runRambleParse({
+        textElId: "ctx-business-summary",
+        mixElId: "ctx-account-mix",
+        strictElId: "pref-strictness",
+        indElId: "ctx-industry",
+        btnElId: "btn-ctx-parse-ramble",
+        statusElId: "pref-status-banner",
+        previewBoxId: "ctx-ai-assumption-preview",
+        nameGetter: () => (STATE.workspaceDetail && STATE.workspaceDetail.workspace && STATE.workspaceDetail.workspace.display_name) || STATE.activeSlug,
+      }));
+    }
+    const btnNcParse = $("btn-nc-parse-ramble");
+    if (btnNcParse) {
+      btnNcParse.addEventListener("click", () => runRambleParse({
+        textElId: "nc-business-summary",
+        mixElId: "nc-account-mix",
+        strictElId: null,
+        indElId: "nc-industry",
+        btnElId: "btn-nc-parse-ramble",
+        statusElId: "nc-error",
+        previewBoxId: "nc-ai-assumption-preview",
+        nameGetter: () => ($("nc-name") && $("nc-name").value) || "",
+      }));
+    }
+
+    const savePrefBtn = $("btn-save-preferences");
+    if (savePrefBtn) {
+      savePrefBtn.addEventListener("click", async () => {
+        const statusBox = $("pref-status-banner");
+        savePrefBtn.disabled = true;
+        try {
+          const chosenTextSize = ($("pref-text-size") && $("pref-text-size").value) || "normal";
+          const saved = await api("/api/preferences", {
+            auto_classify_on_upload: Boolean($("pref-auto-classify") && $("pref-auto-classify").checked),
+            ai_speed_mode: ($("pref-speed-mode") && $("pref-speed-mode").value) || "auto",
+            ai_strictness: ($("pref-strictness") && $("pref-strictness").value) || "balanced",
+            upload_sound: Boolean($("pref-upload-sound") && $("pref-upload-sound").checked),
+            default_preparer: ($("pref-preparer") && $("pref-preparer").value.trim()) || "cpa",
+            text_size: chosenTextSize,
+          });
+          STATE.preferences = saved;
+          applyTextSize(saved.text_size || chosenTextSize);
+          if (STATE.activeSlug && $("pref-client-context-section") && !$("pref-client-context-section").classList.contains("hidden")) {
+            const savedCtx = await api("/api/smb/client-context", {
+              slug: STATE.activeSlug,
+              account_mix: ($("ctx-account-mix") && $("ctx-account-mix").value) || "business_only",
+              industry: ($("ctx-industry") && $("ctx-industry").value.trim()) || "",
+              business_summary: ($("ctx-business-summary") && $("ctx-business-summary").value.trim()) || "",
+            });
+            if (STATE.workspaceDetail) STATE.workspaceDetail.client_context = savedCtx;
+          }
+          if (statusBox) {
+            statusBox.className = "banner banner-ok mb-10";
+            statusBox.textContent = "Preferences & client context saved locally.";
+            statusBox.classList.remove("hidden");
+          }
+          renderClientSetupHeroCard();
+          if (STATE.queueData) renderAgentDecisions(STATE.queueData);
+        } catch (err) {
+          if (statusBox) {
+            statusBox.className = "banner banner-err mb-10";
+            statusBox.textContent = "Could not save preferences: " + err.message;
+            statusBox.classList.remove("hidden");
+          }
+        } finally {
+          savePrefBtn.disabled = false;
+        }
+      });
+    }
+
+    async function runCheckForUpdates() {
+      const prefBtn = $("btn-pref-check-updates");
+      const menuBtn = $("btn-check-updates");
+      const stEl = $("pref-update-status");
+      if (prefBtn && prefBtn.disabled) return;
+      if (prefBtn) {
+        prefBtn.disabled = true;
+        prefBtn.textContent = "Checking\u2026";
+      }
+      if (menuBtn) {
+        menuBtn.disabled = true;
+        menuBtn.textContent = "Checking for Updates\u2026";
+      }
+      if (stEl) {
+        stEl.className = "banner banner-info mt-10";
+        stEl.textContent = "Checking GitHub Releases for a newer version of LocalCPA\u2026";
+        stEl.classList.remove("hidden");
+      }
+      try {
+        const res = await api("/api/check-updates", {});
+        if (res && res.current_version) {
+          STATE.appVersion = String(res.current_version);
+        }
+        if (!stEl) return;
+        if (res && res.offline) {
+          stEl.className = "banner banner-warn mt-10";
+          stEl.textContent = res.error || "Offline \u2014 could not reach GitHub Releases. You can check manually anytime on GitHub.";
+        } else if (res && res.error) {
+          stEl.className = "banner banner-err mt-10";
+          stEl.textContent = "Update check failed: " + res.error;
+        } else if (res && res.update_available) {
+          const curVer = res.current_version || STATE.appVersion || "";
+          const latVer = res.latest_version || "";
+          const pubDate = res.published_at ? (" \u00b7 Released " + String(res.published_at).slice(0, 10)) : "";
+          const summaryTxt = res.summary ? (" \u2014 " + String(res.summary).trim()) : "";
+          const relUrl = String(res.release_url || "");
+          const safeUrl = /^https:\/\/github\.com\/[^\s"'<>]+$/i.test(relUrl) ? relUrl : "";
+          stEl.className = "banner banner-ok mt-10";
+          stEl.innerHTML =
+            "<strong>Update available: v" + esc(latVer) + "</strong> (installed: v" + esc(curVer) + esc(pubDate) + ")" +
+            esc(summaryTxt) +
+            (safeUrl ? (' <a href="' + esc(safeUrl) + '" target="_blank" rel="noopener noreferrer">View Release &amp; Download</a>') : "");
+        } else {
+          const curVer = (res && res.current_version) || STATE.appVersion || "";
+          const latVer = (res && res.latest_version) || curVer;
+          stEl.className = "banner banner-ok mt-10";
+          stEl.textContent = "You\u2019re up to date on LocalCPA v" + curVer + (latVer && latVer !== curVer ? (" (latest: v" + latVer + ")") : "") + ".";
+        }
+      } catch (err) {
+        if (stEl) {
+          stEl.className = "banner banner-err mt-10";
+          stEl.textContent = "Could not check for updates: " + err.message;
+        }
+      } finally {
+        if (prefBtn) {
+          prefBtn.disabled = false;
+          prefBtn.textContent = "Check for Updates";
+        }
+        if (menuBtn) {
+          menuBtn.disabled = false;
+          menuBtn.textContent = STATE.appVersion ? ("Check for Updates (v" + STATE.appVersion + ")") : "Check for Updates";
+        }
+        _syncVersionLabels();
+      }
+    }
+
+    const prefCheckUpdatesBtn = $("btn-pref-check-updates");
+    if (prefCheckUpdatesBtn) {
+      prefCheckUpdatesBtn.addEventListener("click", () => {
+        runCheckForUpdates();
+      });
+    }
+    const menuCheckUpdatesBtn = $("btn-check-updates");
+    if (menuCheckUpdatesBtn) {
+      menuCheckUpdatesBtn.addEventListener("click", async () => {
+        await openPreferencesModal(false);
+        const upSec = $("pref-updates-section");
+        if (upSec && typeof upSec.scrollIntoView === "function") {
+          upSec.scrollIntoView({ behavior: "smooth", block: "nearest" });
+        }
+        runCheckForUpdates();
+      });
+    }
+
+    const btnDeleteClient = $("btn-delete-client");
+    if (btnDeleteClient) {
+      btnDeleteClient.addEventListener("click", async () => {
+        if (!STATE.activeSlug) return;
+        const statusBox = $("pref-status-banner");
+        const typed = ($("pref-delete-confirm-slug") && $("pref-delete-confirm-slug").value.trim()) || "";
+        if (typed !== STATE.activeSlug) {
+          if (statusBox) {
+            statusBox.className = "banner banner-err mb-10";
+            statusBox.textContent = "Type '" + STATE.activeSlug + "' in the confirmation box first to delete this client.";
+            statusBox.classList.remove("hidden");
+          }
+          return;
+        }
+        btnDeleteClient.disabled = true;
+        try {
+          const doomedSlug = STATE.activeSlug;
+          await api("/api/smb/workspace/delete", { slug: doomedSlug, confirm_slug: typed });
+          try {
+            if (localStorage.getItem("local_cpa_active_slug") === doomedSlug) {
+              localStorage.removeItem("local_cpa_active_slug");
+            }
+            if (sessionStorage.getItem("local_cpa_active_slug") === doomedSlug) {
+              sessionStorage.removeItem("local_cpa_active_slug");
+            }
+            if (localStorage.getItem("localcpa.activeSlug") === doomedSlug) {
+              localStorage.removeItem("localcpa.activeSlug");
+            }
+          } catch (_e) {}
+          closeModal("modal-preferences");
+          STATE.activeSlug = "";
+          STATE.workspaceDetail = null;
+          STATE.queueData = null;
+          await loadFirmOverview();
+        } catch (err) {
+          if (statusBox) {
+            statusBox.className = "banner banner-err mb-10";
+            statusBox.textContent = "Delete failed: " + err.message;
+            statusBox.classList.remove("hidden");
+          }
+        } finally {
+          btnDeleteClient.disabled = false;
+        }
+      });
+    }
+
+    // Office LAN GPU Server connect / disconnect in Setup & Connections
+    function syncSetupLanUI() {
+      const pr = STATE.preferences || {};
+      const urlInp = $("setup-lan-url");
+      const discBtn = $("btn-setup-lan-disconnect");
+      if (urlInp && !urlInp.value && pr.lan_server_url) {
+        urlInp.value = pr.lan_server_url;
+      }
+      if (discBtn) discBtn.classList.toggle("hidden", !pr.lan_server_enabled);
+    }
+    const btnLanConnect = $("btn-setup-lan-connect");
+    const btnLanDisconnect = $("btn-setup-lan-disconnect");
+    if (btnLanConnect) {
+      btnLanConnect.addEventListener("click", async () => {
+        const urlInp = $("setup-lan-url");
+        const stBox = $("setup-lan-status");
+        const rawUrl = (urlInp && urlInp.value.trim()) || "";
+        if (!rawUrl) {
+          if (stBox) {
+            stBox.className = "banner banner-err mt-10";
+            stBox.textContent = "Enter your Office LAN GPU server URL (e.g., http://192.168.1.50:18090/v1).";
+            stBox.classList.remove("hidden");
+          }
+          return;
+        }
+        btnLanConnect.disabled = true;
+        btnLanConnect.textContent = "Testing LAN server…";
+        try {
+          const probe = await api("/api/llms/test-lan", { base_url: rawUrl });
+          if (!probe.reachable) {
+            throw new Error(probe.error || "Could not reach LAN server at " + probe.base_url);
+          }
+          const bestM = (probe.models && probe.models[0]) || "";
+          const saved = await api("/api/preferences", {
+            lan_server_enabled: true,
+            lan_server_url: probe.base_url,
+            lan_server_model: bestM,
+          });
+          STATE.preferences = saved;
+          if (urlInp) urlInp.value = probe.base_url;
+          syncSetupLanUI();
+          await detectLlms({ background: false });
+          renderSetupActiveConnectionCard();
+          if (stBox) {
+            stBox.className = "banner banner-ok mt-10";
+            stBox.textContent =
+              "Connected to Office LAN GPU Server (" + probe.base_url + ")" +
+              (bestM ? (" · Model: " + bestM) : "") + ".";
+            stBox.classList.remove("hidden");
+          }
+        } catch (err) {
+          if (stBox) {
+            stBox.className = "banner banner-err mt-10";
+            stBox.textContent = err.message;
+            stBox.classList.remove("hidden");
+          }
+        } finally {
+          btnLanConnect.disabled = false;
+          btnLanConnect.textContent = "Test & Connect LAN Server";
+        }
+      });
+    }
+    if (btnLanDisconnect) {
+      btnLanDisconnect.addEventListener("click", async () => {
+        const stBox = $("setup-lan-status");
+        try {
+          STATE.preferences = await api("/api/preferences", { lan_server_enabled: false });
+          syncSetupLanUI();
+          await detectLlms({ background: false });
+          renderSetupActiveConnectionCard();
+          if (stBox) {
+            stBox.className = "banner banner-info mt-10";
+            stBox.textContent = "Disconnected Office LAN GPU server (using loopback AI only).";
+            stBox.classList.remove("hidden");
+          }
+        } catch (err) {
+          if (stBox) {
+            stBox.className = "banner banner-err mt-10";
+            stBox.textContent = err.message;
+            stBox.classList.remove("hidden");
+          }
+        }
+      });
+    }
+
+    // Dropzone click, keyboard, and drag-and-drop multi-file selection (auto-imports immediately!)
     const dz = $("ag-dropzone");
     const fi = $("ag-file-input");
-    function setAgentImportFile(fileObj) {
-      STATE.selectedAgentFile = fileObj || null;
+    const impForm = $("agent-import-form");
+    function setAgentImportFiles(fileList) {
+      const arr = Array.from(fileList || []).sort((a, b) =>
+        (a.name || "").localeCompare(b.name || "", undefined, { numeric: true, sensitivity: "base" })
+      );
+      STATE.selectedAgentFiles = arr;
+      STATE.selectedAgentFile = arr[0] || null;
       const lbl = $("ag-file-label");
       if (lbl) {
-        lbl.textContent = fileObj
-          ? "Selected: " + fileObj.name
-          : "Click or drop a Chase, BofA, Amex, Wells Fargo CSV or PDF";
+        if (!arr.length) {
+          lbl.textContent = "Auto-sorts Checking & Cards · $0.00 tie-outs · Auto-files Insurance, Mortgage & Tax docs";
+        } else if (arr.length === 1) {
+          lbl.textContent = "Selected: " + arr[0].name;
+        } else {
+          const preview = arr.slice(0, 3).map((f) => f.name).join(", ") + (arr.length > 3 ? " +" + (arr.length - 3) + " more" : "");
+          lbl.textContent = "Selected " + arr.length + " files: " + preview;
+        }
       }
+      const btn = $("ag-btn-import");
+      if (btn) {
+        btn.textContent = arr.length > 1 ? ("Import " + arr.length + " Statements") : "Import Selected Files";
+      }
+    }
+    function triggerAutoImportIfReady() {
+      if (!impForm || !STATE.activeSlug) return;
+      const files = STATE.selectedAgentFiles || [];
+      if (!files.length) return;
+      // Immediately start importing when dropped/picked (zero extra button click needed!)
+      impForm.requestSubmit ? impForm.requestSubmit() : impForm.dispatchEvent(new Event("submit", { cancelable: true, bubbles: true }));
     }
     if (dz && fi) {
       dz.addEventListener("click", () => fi.click());
@@ -4108,16 +6506,28 @@
       dz.addEventListener("drop", (e) => {
         e.preventDefault();
         dz.classList.remove("drag-over");
-        const dropped = e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files[0];
-        if (dropped) {
-          setAgentImportFile(dropped);
+        if (e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files.length) {
+          setAgentImportFiles(e.dataTransfer.files);
+          triggerAutoImportIfReady();
         }
       });
       fi.addEventListener("change", () => {
-        const picked = fi.files && fi.files[0];
-        setAgentImportFile(picked || null);
+        if (fi.files && fi.files.length) {
+          setAgentImportFiles(fi.files);
+          triggerAutoImportIfReady();
+        }
       });
     }
+    document.addEventListener("click", (e) => {
+      const clearBtn = e.target.closest("[data-clear-import-result]");
+      if (clearBtn) {
+        const box = clearBtn.closest("#ag-import-result, #import-tieout-banner");
+        if (box) {
+          box.innerHTML = "";
+          box.classList.add("hidden");
+        }
+      }
+    });
     // Prevent stray window file drops outside dropzones from navigating native WebView away from 127.0.0.1
     window.addEventListener("dragover", (e) => {
       if (e.dataTransfer && Array.from(e.dataTransfer.types || []).includes("Files")) {
@@ -4242,31 +6652,39 @@
       });
     }
 
-    // Agent CSV/PDF import submit
-    const impForm = $("agent-import-form");
+    // Agent CSV/PDF multi-file import submit (auto-routes mixed Checking/Cards by default)
     if (impForm) {
       impForm.addEventListener("submit", async (e) => {
         e.preventDefault();
         if (!STATE.activeSlug) return;
-        const f = STATE.selectedAgentFile || (fi && fi.files && fi.files[0]);
+        const files = (STATE.selectedAgentFiles && STATE.selectedAgentFiles.length)
+          ? STATE.selectedAgentFiles
+          : (STATE.selectedAgentFile ? [STATE.selectedAgentFile] : (fi && fi.files && fi.files.length ? Array.from(fi.files) : []));
         const resBox = $("ag-import-result");
-        if (!f) {
+        if (!files.length) {
           resBox.className = "mt-10 banner banner-err";
-          resBox.textContent = "Please choose or drop a CSV or digital PDF statement file first.";
+          resBox.textContent = "Drop or choose one or more CSV or PDF files first.";
+          resBox.classList.remove("hidden");
           return;
         }
-        let baId = $("ag-bank-account").value;
+        let baId = ($("ag-bank-account") && $("ag-bank-account").value) || "auto";
+        const useAutoRoute = baId === "auto";
         const opening = $("ag-opening").value.trim();
         const closing = $("ag-closing").value.trim();
-        const isPdf = f.name.toLowerCase().endsWith(".pdf");
 
         resBox.className = "mt-10 banner banner-info";
-        resBox.textContent = "Importing statement on this PC...";
+        resBox.textContent = files.length > 1
+          ? ("Loading 1 of " + files.length + " files on this computer...")
+          : ("Loading " + files[0].name + " on this computer...");
+        resBox.classList.remove("hidden");
         try {
           const oCents = opening ? parseDollarsToCents(opening) : null;
           const cCents = closing ? parseDollarsToCents(closing) : null;
           if ((oCents == null) !== (cCents == null)) {
             throw new Error("Enter both Opening and Closing statement balances to verify the $0.00 tie-out, or leave both blank for a quick activity preview.");
+          }
+          if (files.length > 1 && (oCents != null || cCents != null)) {
+            throw new Error("Leave Opening and Closing balances blank when importing multiple files at once (PDFs auto-detect their own balances).");
           }
           if (baId === "__auto_checking__") {
             const createdAcct = await api("/api/smb/bank-accounts", {
@@ -4279,43 +6697,201 @@
             });
             baId = String(createdAcct.id);
           }
-          const qs = new URLSearchParams({ slug: STATE.activeSlug, bank_account_id: baId, filename: f.name });
-          if (oCents != null) qs.set("opening_cents", String(oCents));
-          if (cCents != null) qs.set("closing_cents", String(cCents));
 
-          const buf = await f.arrayBuffer();
-          const resp = await fetch((isPdf ? "/api/smb/import-pdf?" : "/api/smb/import-csv?") + qs.toString(), {
-            method: "POST",
-            headers: {
-              "X-LocalCPA-Token": SESSION_TOKEN,
-              "Content-Type": isPdf ? "application/pdf" : "text/csv",
-            },
-            body: buf,
+          const batchItems = files.map((f) => ({
+            filename: f.name,
+            status: "pending",
+            tied: false,
+            rows: 0,
+            dups: 0,
+            paired: 0,
+            routedLabel: "",
+            badge: "QUEUED",
+            badgeCls: "batch-badge-muted",
+            detail: "",
+          }));
+          renderLiveBatchProgress(resBox, batchItems, 0, { baseClass: "mt-10 banner" });
+
+          for (let idx = 0; idx < files.length; idx++) {
+            const f = files[idx];
+            const isPdf = (f.name || "").toLowerCase().endsWith(".pdf") || f.type === "application/pdf";
+            const isCsv = (f.name || "").toLowerCase().endsWith(".csv") || f.type === "text/csv";
+            batchItems[idx].status = "loading";
+            batchItems[idx].badge = "LOADING";
+            batchItems[idx].badgeCls = "batch-badge-muted";
+            batchItems[idx].detail = "Parsing on this computer…";
+            renderLiveBatchProgress(resBox, batchItems, idx, { baseClass: "mt-10 banner" });
+
+            if (!isPdf && !isCsv) {
+              batchItems[idx] = {
+                filename: f.name,
+                status: "doc",
+                tied: false,
+                rows: 0,
+                dups: 0,
+                paired: 0,
+                routedLabel: "",
+                badge: "UNSUPPORTED",
+                badgeCls: "batch-badge-muted",
+                detail: "Only bank/card PDF and CSV statements are imported here. Upload images in Receipts.",
+              };
+              playChuteSound("skip");
+              renderLiveBatchProgress(resBox, batchItems, idx + 1, { baseClass: "mt-10 banner" });
+              continue;
+            }
+            const qs = new URLSearchParams({ slug: STATE.activeSlug, bank_account_id: baId, filename: f.name });
+            if (useAutoRoute) qs.set("auto_route", "1");
+            qs.set("save_supporting", "1");
+            if (files.length === 1 && oCents != null) qs.set("opening_cents", String(oCents));
+            if (files.length === 1 && cCents != null) qs.set("closing_cents", String(cCents));
+            if (isPdf) {
+              appendPdfVisionParams(qs);
+            }
+
+            try {
+              const buf = await f.arrayBuffer();
+              const resp = await fetch((isPdf ? "/api/smb/import-pdf?" : "/api/smb/import-csv?") + qs.toString(), {
+                method: "POST",
+                headers: {
+                  "X-LocalCPA-Token": SESSION_TOKEN,
+                  "Content-Type": isPdf ? "application/pdf" : "text/csv",
+                },
+                body: buf,
+              });
+              const data = await resp.json();
+              if (!resp.ok) throw new Error(data.error || ("HTTP " + resp.status));
+              if (data.filed_as_supporting) {
+                const tagsSummary = (data.tags || []).length ? " · Tags: " + data.tags.join(", ") : "";
+                batchItems[idx] = {
+                  filename: f.name,
+                  status: "filed",
+                  tied: false,
+                  rows: 0,
+                  dups: 0,
+                  paired: 0,
+                  routedLabel: data.doc_label || "Documents",
+                  badge: "FILED",
+                  badgeCls: "batch-badge-info",
+                  detail: (data.message || "Filed in Documents") + tagsSummary,
+                };
+                playChuteSound("ok");
+              } else {
+                const hasBal = data.opening_balance_cents != null && data.closing_balance_cents != null;
+                const tied = Boolean(data.reconciled_tie_out);
+                const rowsCnt = Number(data.rows_inserted || 0);
+                const dupsCnt = Number(data.cross_batch_duplicates_skipped || 0);
+                const pairedCnt = data.transfer_pairing ? Number(data.transfer_pairing.paired_count || 0) : 0;
+                const modeTag = data.extraction_mode === "vision_ocr" ? " · Local Vision AI" : "";
+                const routedLabel = data.routed_account && data.routed_account.label
+                  ? (data.routed_account.label + (data.routed_account.auto_created ? " (new)" : ""))
+                  : "";
+                batchItems[idx] = {
+                  filename: f.name,
+                  status: (!tied && hasBal) ? "variance" : "ok",
+                  tied,
+                  rows: rowsCnt,
+                  dups: dupsCnt,
+                  paired: pairedCnt,
+                  routedLabel,
+                  badge: tied ? "TIED $0.00" : (hasBal ? ("VARIANCE " + fmtCents(data.variance_cents)) : "LOADED"),
+                  badgeCls: tied ? "batch-badge-ok" : (hasBal ? "batch-badge-warn" : "batch-badge-ok"),
+                  detail: rowsCnt + (rowsCnt === 1 ? " transaction" : " transactions") + (dupsCnt ? " (" + dupsCnt + " duplicates skipped)" : "") + modeTag,
+                };
+                playChuteSound("ok");
+              }
+            } catch (fileErr) {
+              const cls = classifyImportError(fileErr.message);
+              batchItems[idx] = {
+                filename: f.name,
+                status: cls.kind,
+                tied: false,
+                rows: 0,
+                dups: 0,
+                paired: 0,
+                routedLabel: "",
+                badge: cls.badge,
+                badgeCls: cls.cls,
+                detail: fileErr.message,
+              };
+              playChuteSound(cls.kind === "doc" ? "skip" : "err");
+            }
+            renderLiveBatchProgress(resBox, batchItems, idx + 1, { baseClass: "mt-10 banner" });
+          }
+
+          const importedTxnsCount = batchItems.reduce((acc, it) => acc + Number((it && it.rows) || 0), 0);
+          const willAutoClassify = Boolean(
+            importedTxnsCount > 0 &&
+            STATE.preferences &&
+            STATE.preferences.auto_classify_on_upload &&
+            STATE.llmReady &&
+            !STATE.activeClassifyController
+          );
+          renderBatchImportSummary(resBox, batchItems, {
+            baseClass: "mt-10 banner",
+            autoClassifyRunning: willAutoClassify,
           });
-          const data = await resp.json();
-          if (!resp.ok) throw new Error(data.error || ("HTTP " + resp.status));
-          const hasBalances = data.opening_balance_cents != null && data.closing_balance_cents != null;
-          const tiedLabel = data.reconciled_tie_out
-            ? "$0.00 TIED"
-            : (hasBalances
-              ? ("Variance: " + fmtCents(data.variance_cents))
-              : "Balances not entered yet (activity preview — add statement balances anytime to lock $0.00 tie-out)");
-          resBox.className = "mt-10 banner " + ((data.reconciled_tie_out || !hasBalances) ? "banner-ok" : "banner-warn");
-          resBox.textContent = "Imported " + data.rows_inserted + " transactions · Tie-Out: " + tiedLabel + " · Continuity: " + formatContinuityStatus(data.continuity_status);
+          playChuteSound("done");
+          hideBanner();
           if (fi) fi.value = "";
-          setAgentImportFile(null);
+          setAgentImportFiles([]);
           await selectWorkspace(STATE.activeSlug);
+          if (willAutoClassify) {
+            const autoClsBtn = $("ag-btn-ai-classify");
+            if (autoClsBtn && !autoClsBtn.disabled) autoClsBtn.click();
+          }
         } catch (err) {
           resBox.className = "mt-10 banner banner-err";
           resBox.textContent = err.message;
+          resBox.classList.remove("hidden");
         }
       });
     }
 
-    // Decision card 1-click actions
+    // Decision filter pills
+    const decFilters = $("ag-decision-filters");
+    if (decFilters) {
+      decFilters.addEventListener("click", (e) => {
+        const fbtn = e.target.closest("button[data-ag-filter]");
+        if (!fbtn) return;
+        STATE.agentDecisionFilter = fbtn.dataset.agFilter || "all";
+        STATE.agentDecisionLimit = 12;
+        renderAgentDecisions(STATE.queueData);
+      });
+    }
+
+    // Decision card checkboxes + 1-click actions & expand/table footer buttons
     const decList = $("ag-decision-list");
     if (decList) {
+      decList.addEventListener("change", (e) => {
+        const chk = e.target.closest("input[data-ag-check]");
+        if (!chk) return;
+        const idx = Number(chk.dataset.agCheck);
+        if (chk.checked) {
+          STATE.agentSelectedIdx.add(idx);
+        } else {
+          STATE.agentSelectedIdx.delete(idx);
+        }
+        _updateBatchBarUI(STATE._lastShownDecisions || []);
+      });
       decList.addEventListener("click", async (e) => {
+        const moreBtn = e.target.closest("button[data-ag-more]");
+        if (moreBtn) {
+          const mode = moreBtn.dataset.agMore;
+          if (mode === "25") {
+            STATE.agentDecisionLimit = Number(STATE.agentDecisionLimit || 12) + 25;
+            renderAgentDecisions(STATE.queueData);
+          } else if (mode === "all") {
+            STATE.agentDecisionLimit = 99999;
+            renderAgentDecisions(STATE.queueData);
+          } else if (mode === "collapse") {
+            STATE.agentDecisionLimit = 12;
+            renderAgentDecisions(STATE.queueData);
+          } else if (mode === "classic") {
+            setViewMode("classic");
+            switchTab("review");
+          }
+          return;
+        }
         const btn = e.target.closest("button[data-ag-act]");
         if (!btn) return;
         const card = btn.closest(".decision-card");
@@ -4414,14 +6990,54 @@
             '<progress class="setup-progress mt-10" max="100"' + (totalGroups > 0 ? ' value="' + pct + '"' : "") + "></progress>";
         };
 
+        function _modelSizeHint(name) {
+          const m = String(name || "").match(/(\d+(?:\.\d+)?)\s*b\b/i);
+          return m ? parseFloat(m[1]) : 9;
+        }
+
+        function _resolveSpeedTargets() {
+          const defUrl = ($("classify-llm-url").value || $("llm-url").value).trim();
+          const defModel = ($("classify-llm-model").value || $("llm-model").value).trim();
+          const speedMode = (STATE.preferences && STATE.preferences.ai_speed_mode) || "auto";
+          const readyEps = (STATE.llmEndpoints || []).filter((ep) => ep && ep.reachable && ep.models && ep.models.length);
+          const pool = [];
+          readyEps.forEach((ep) => {
+            (ep.models || []).forEach((m) => {
+              pool.push({ base_url: ep.base_url, model: m, size: _modelSizeHint(m) });
+            });
+          });
+          if (pool.length < 2) {
+            return { base_url: defUrl, model: defModel, escalation_base_url: null, escalation_model: null };
+          }
+          pool.sort((a, b) => a.size - b.size);
+          const fastest = pool[0];
+          const largest = pool[pool.length - 1];
+          if (speedMode === "fast") {
+            return { base_url: fastest.base_url, model: fastest.model, escalation_base_url: null, escalation_model: null };
+          }
+          if (speedMode === "accurate") {
+            return { base_url: largest.base_url, model: largest.model, escalation_base_url: null, escalation_model: null };
+          }
+          return {
+            base_url: fastest.base_url,
+            model: fastest.model,
+            escalation_base_url: largest.base_url,
+            escalation_model: largest.model,
+          };
+        }
+
         renderClassifyProgress();
         const tickId = setInterval(renderClassifyProgress, 500);
         try {
+          const targets = _resolveSpeedTargets();
           const res = await streamSmbClassify(
             {
               slug: reqSlug,
-              base_url: ($("classify-llm-url").value || $("llm-url").value).trim(),
-              model: ($("classify-llm-model").value || $("llm-model").value).trim(),
+              base_url: targets.base_url,
+              model: targets.model,
+              strictness: (STATE.preferences && STATE.preferences.ai_strictness) || "balanced",
+              escalation_base_url: targets.escalation_base_url,
+              escalation_model: targets.escalation_model,
               allow_private_lan: $("classify-allow-lan").checked,
             },
             (ev) => {
@@ -4444,24 +7060,35 @@
           const totalSec = ((Date.now() - t0) / 1000).toFixed(1);
           if ((res.groups_processed || 0) === 0) {
             banner.className = "banner banner-info mb-10";
-            banner.textContent = "All payees already have category suggestions.";
+            banner.textContent = "All payees already have category suggestions. Approve cards below to move them to Post Ready.";
           } else {
+            const suggestedN = res.suggested_groups != null
+              ? Number(res.suggested_groups)
+              : Math.max(0, Number(res.groups_processed || 0) - Number(res.unsure_groups || 0));
+            const unsureN = Number(res.unsure_groups || 0);
             banner.className = "banner banner-ok mb-10";
             banner.textContent =
-              "Local AI suggested categories for " + (res.groups_processed || 0) +
-              " payee group(s) (" + (res.rows_updated || 0) + " rows) in " + totalSec +
-              "s — review and approve below.";
+              "Local AI checked " + (res.groups_processed || 0) +
+              " payee group(s) (" + (res.rows_updated || 0) + " rows) in " + totalSec + "s: " +
+              suggestedN + " categorized & ready to approve" +
+              (unsureN > 0 ? (", " + unsureN + " need your call (ambiguous retail/info)") : "") +
+              ". Approve cards below to move them into Post Ready.";
+            if (suggestedN > 0) {
+              STATE.agentDecisionFilter = "suggested";
+            }
           }
+          if (STATE.activeClassifyController === controller) STATE.activeClassifyController = null;
           await selectWorkspace(STATE.activeSlug);
         } catch (err) {
           if ((err && err.name === "AbortError") || STATE.activeSlug !== reqSlug) return;
           banner.className = "banner banner-err mb-10";
           banner.textContent = "Local AI classifier error: " + err.message;
+          aiClsBtn.textContent = orig;
         } finally {
           clearInterval(tickId);
           if (STATE.activeClassifyController === controller) STATE.activeClassifyController = null;
           aiClsBtn.disabled = !STATE.llmReady;
-          aiClsBtn.textContent = orig;
+          if (STATE.queueData) renderAgentDecisions(STATE.queueData);
         }
       });
     }
@@ -4530,6 +7157,16 @@
     }
     if ($("ag-btn-refresh-report")) {
       $("ag-btn-refresh-report").addEventListener("click", refreshAgentReport);
+    }
+    const classicDocsBox = $("classic-documents-vault");
+    if (classicDocsBox) {
+      bindDocumentsVaultContainer(classicDocsBox);
+    }
+    const classicDocsRefresh = $("btn-refresh-documents");
+    if (classicDocsRefresh) {
+      classicDocsRefresh.addEventListener("click", () => {
+        refreshDocumentsVault().catch(() => {});
+      });
     }
     const collapseRepBtn = $("ag-btn-collapse-reports");
     const expandRepBtn = $("ag-btn-expand-reports");
@@ -4794,21 +7431,52 @@
       if (paneLocal) paneLocal.classList.toggle("hidden", isCloud);
       if (paneCloud) paneCloud.classList.toggle("hidden", !isCloud);
     }
-    async function openSetupModal(mode) {
+    async function openSetupModal(mode, opts) {
+      STATE.setupShowInstaller = Boolean(opts && opts.showInstaller);
       openModal("modal-setup");
       switchSetupModeTab(mode === "cloud" ? "cloud" : "local");
+      renderSetupActiveConnectionCard();
+      if ($("setup-lan-url") && STATE.preferences && STATE.preferences.lan_server_url && !$("setup-lan-url").value) {
+        $("setup-lan-url").value = STATE.preferences.lan_server_url;
+      }
+      if ($("btn-setup-lan-disconnect")) {
+        $("btn-setup-lan-disconnect").classList.toggle("hidden", !(STATE.preferences && STATE.preferences.lan_server_enabled));
+      }
       const aiCard = $("setup-offline-ai-card");
       if (aiCard) {
         aiCard.classList.toggle("setup-card-highlight", mode === true || mode === "local");
       }
       const supDetails = $("setup-support-details");
-      if (supDetails && mode === "support") {
-        supDetails.open = true;
+      if (supDetails) {
+        supDetails.open = (mode === "support");
       }
-      await loadSetupDoctor();
+      await Promise.allSettled([detectLlms({ background: false }), loadSetupDoctor()]);
+      renderSetupActiveConnectionCard();
       if (supDetails && mode === "support" && typeof supDetails.scrollIntoView === "function") {
         supDetails.scrollIntoView({ behavior: "smooth", block: "nearest" });
       }
+    }
+    const btnRecheckAi = $("btn-setup-recheck-ai");
+    if (btnRecheckAi) {
+      btnRecheckAi.addEventListener("click", async () => {
+        btnRecheckAi.disabled = true;
+        btnRecheckAi.textContent = "Checking…";
+        try {
+          await detectLlms({ background: false });
+          await loadLocalAiStatus();
+          renderSetupActiveConnectionCard();
+        } finally {
+          btnRecheckAi.disabled = false;
+          btnRecheckAi.textContent = "Re-check";
+        }
+      });
+    }
+    const btnToggleInstaller = $("btn-setup-toggle-installer");
+    if (btnToggleInstaller) {
+      btnToggleInstaller.addEventListener("click", () => {
+        STATE.setupShowInstaller = !STATE.setupShowInstaller;
+        renderSetupActiveConnectionCard();
+      });
     }
     function openHowtoModal() {
       openModal("howto-modal");
@@ -4853,6 +7521,14 @@
     ["setup-bundle-include-llm", "setup-bundle-include-voice", "setup-local-ai-model-select", "setup-voice-model-select"].forEach((id) => {
       const el = $(id);
       if (el) el.addEventListener("change", () => _refreshSuggestedBundleCta());
+    });
+    ["llm-url", "llm-model", "classify-llm-url", "classify-llm-model"].forEach((id) => {
+      const el = $(id);
+      if (el) {
+        el.addEventListener("input", () => {
+          el.dataset.userEdited = el.value.trim() ? "1" : "";
+        });
+      }
     });
     const btnCopyGrok = $("btn-setup-copy-grok");
     if (btnCopyGrok) {
@@ -5070,6 +7746,10 @@
               : "Claude Desktop app is not installed on this computer yet. Download it from claude.ai/download — or use Private Offline AI (Tab 1) / work 100% without AI.";
         claudeEl.textContent = statusTxt + conflictNote + (cd.stale_command_warning ? " WARNING: " + cd.stale_command_warning : "");
       }
+      if (doc && doc.version) {
+        STATE.appVersion = String(doc.version);
+        _syncVersionLabels();
+      }
       STATE.allowShutdown = Boolean(doc && doc.allow_shutdown);
       STATE.nativeWindow = Boolean((doc && doc.native_window) || (nativeMeta && nativeMeta.content === "1"));
       syncStopServerButtonVisibility();
@@ -5113,6 +7793,10 @@
     document.querySelectorAll("[data-voice-bar]").forEach((bar) => {
       bar.classList.toggle("hidden", !STATE.voiceReady);
     });
+    const ctxVoiceHint = $("btn-ctx-enable-voice");
+    if (ctxVoiceHint) ctxVoiceHint.classList.toggle("hidden", Boolean(STATE.voiceReady));
+    const heroVoiceHint = $("ag-btn-setup-voice-install");
+    if (heroVoiceHint) heroVoiceHint.classList.toggle("hidden", Boolean(STATE.voiceReady));
     if (prev !== STATE.voiceReady) {
       applyLocalAiAvailability(Boolean(STATE.llmReady));
     }
@@ -5308,9 +7992,13 @@
     try {
       const st = await api("/api/setup/local-ai");
       _lastLocalAiSnapshot = st;
+      STATE.localAiLifecycle = String(st.state || "");
+      STATE.localAiPercent = Number(st.percent || 0);
+      STATE.localAiErrorMsg = st.state === "error" ? String(st.message || "") : "";
       if (st.voice) {
         _renderVoiceSetupState(st.voice);
       }
+      syncAiStatusIndicator();
       if (scanLineEl) {
         scanLineEl.textContent = _describeScannedMachine(st.hardware);
       }
@@ -5415,6 +8103,8 @@
       const askHintSpan = askHint ? askHint.querySelector(".hint") : null;
       if (st.auto_start_ready && !_autoStartTriggered) {
         _autoStartTriggered = true;
+        STATE.localAiLifecycle = "starting";
+        syncAiStatusIndicator();
         const autoPayload = { consent_download: false };
         if (st.auto_start_custom_filename) {
           autoPayload.custom_filename = st.auto_start_custom_filename;
@@ -5426,6 +8116,8 @@
             _localAiPollTimer = setTimeout(() => loadLocalAiStatus(), 700);
           })
           .catch((err) => {
+            STATE.localAiLifecycle = "error";
+            STATE.localAiErrorMsg = err.message || "";
             if (askHintSpan) {
               askHintSpan.textContent = "Could not start Private Offline AI (" + err.message + "). Open Setup & Connections to retry, or continue using Exact Math Mode.";
             }
@@ -5500,6 +8192,8 @@
           }
         }
         const res = await api("/api/setup/local-ai/enable", payload);
+        STATE.localAiLifecycle = "starting";
+        syncAiStatusIndicator();
         _showLocalAiStatus("info", res.message || "Installing Private Offline AI...");
       } else if (voiceNeedsInstall) {
         const vRes = await api("/api/setup/local-voice/install", {
@@ -5669,6 +8363,7 @@
         const cur = String(box.value || "").trim();
         const sep = box.tagName === "INPUT" ? " " : "\n";
         box.value = cur ? (cur + sep + heard) : heard;
+        box.dispatchEvent(new Event("input", { bubbles: true }));
         box.focus();
       }
       if (revEl) {
@@ -5738,9 +8433,13 @@
     }
     const AudioCtx = window.AudioContext || window.webkitAudioContext;
     let stream = null;
+    let audioCtx = null;
     try {
+      audioCtx = new AudioCtx();
       stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-      const audioCtx = new AudioCtx();
+      if (audioCtx.state === "suspended") {
+        await audioCtx.resume();
+      }
       const source = audioCtx.createMediaStreamSource(stream);
       const processor = audioCtx.createScriptProcessor(4096, 1, 1);
       const chunks = [];
@@ -5790,6 +8489,9 @@
       };
     } catch (err) {
       if (stream) stream.getTracks().forEach((t) => t.stop());
+      if (audioCtx && audioCtx.state !== "closed") {
+        try { await audioCtx.close(); } catch (_ce) { /* ignore */ }
+      }
       const revEl = $("voice-review-" + targetId);
       if (revEl) {
         revEl.className = "banner banner-warn mb-10";
@@ -5894,6 +8596,10 @@
       const r = await fetch("/api/health", { credentials: "same-origin" });
       if (!r.ok) return;
       const h = await r.json();
+      if (h && h.version) {
+        STATE.appVersion = String(h.version);
+        _syncVersionLabels();
+      }
       STATE.allowShutdown = Boolean(h && h.allow_shutdown);
       STATE.nativeWindow = Boolean((h && h.native_window) || (nativeMeta && nativeMeta.content === "1"));
       syncStopServerButtonVisibility();
@@ -5904,22 +8610,41 @@
 
   window.addEventListener("pywebviewready", syncStopServerButtonVisibility);
 
+  async function loadPreferences() {
+    try {
+      const prefs = await api("/api/preferences");
+      if (prefs && typeof prefs === "object") {
+        STATE.preferences = Object.assign({}, STATE.preferences, prefs);
+        if (prefs.text_size) {
+          applyTextSize(prefs.text_size);
+        }
+      }
+    } catch (_e) {
+      /* keep defaults */
+    }
+  }
+
   async function boot() {
     bindEvents();
+    syncAiStatusIndicator();
+    startLlmHeartbeat();
     syncStopServerButtonVisibility();
     updateClientVisibility();
     const firmPromise = loadFirmOverview();
-    const bgPromises = Promise.allSettled([initCalcTab(), detectLlms(), checkDesktopShutdownSupport(), loadLocalAiStatus()]);
+    const bgPromises = Promise.allSettled([loadPreferences(), initCalcTab(), detectLlms(), checkDesktopShutdownSupport(), loadLocalAiStatus()]);
     try {
       await firmPromise;
       let savedSlug = "";
       try {
-        savedSlug = sessionStorage.getItem("local_cpa_active_slug") || "";
+        savedSlug = sessionStorage.getItem("local_cpa_active_slug") || localStorage.getItem("local_cpa_active_slug") || "";
       } catch (_e) {
         savedSlug = "";
       }
+      const realWorkspaces = STATE.workspaces.filter((w) => w.slug !== "apex-plumbing-demo");
       if (savedSlug && STATE.workspaces.some((w) => w.slug === savedSlug)) {
         await selectWorkspace(savedSlug);
+      } else if (realWorkspaces.length > 0) {
+        await selectWorkspace(realWorkspaces[0].slug);
       } else if (STATE.workspaces.some((w) => w.slug === "apex-plumbing-demo")) {
         await selectWorkspace("apex-plumbing-demo");
       } else if (STATE.workspaces.length === 1) {

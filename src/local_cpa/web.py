@@ -20,7 +20,10 @@ import json
 import os
 import re
 import secrets
+import shutil
 import socket
+import ssl
+import subprocess
 import sys
 import threading
 import time
@@ -31,7 +34,7 @@ import webbrowser
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from typing import Any, Callable, Dict, List, Optional, Sequence, Union
+from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple, Union
 
 from . import __version__, get_default_ledger_path, get_default_rag_db_path
 from .calc import TOOL_DEFINITIONS as CALC_TOOLS, dispatch_calc, to_bool
@@ -62,6 +65,19 @@ from .net_guard import (
     resolve_and_validate_ips,
 )
 from .packet import build_year_end_packet
+from .preferences import (
+    get_client_context,
+    load_preferences,
+    normalize_lan_server_url,
+    save_preferences,
+    update_client_context,
+)
+from .writeup_brief import (
+    generate_writeup_brief,
+    get_saved_writeup_brief,
+    parse_client_ramble_to_config,
+    save_writeup_brief,
+)
 from .prior_book_audit import audit_prior_bookkeeper, render_prior_book_audit_md
 from .rag import rag_stats, search_index
 from .reconcile import (
@@ -123,16 +139,31 @@ from .smb_chat_tools import (
     dispatch_smb_ask_tool,
     seed_demo_workspace,
 )
+from .app_help import (
+    APP_HELP_HYBRID_ADDENDUM,
+    APP_HELP_PURE_SYSTEM_PROMPT,
+    format_app_help_context,
+    is_pure_app_help_question,
+)
 from .client_qa import (
     import_client_answers,
     list_client_qa_history,
     promote_client_answer_to_rule,
 )
+from .doc_vault import (
+    file_supporting_document,
+    list_workspace_documents,
+    load_workspace_document_file,
+    update_document_tags,
+)
 from .pdf_intake import (
     PDF_MAGIC,
     PdfIntakeDependencyError,
     PdfStatementIdentityMismatchError,
+    classify_pdf_for_routing,
+    detect_supporting_pdf,
     import_bank_pdf,
+    resolve_or_create_routed_account,
 )
 from .receipt_ocr import DEFAULT_OLLAMA_URL, ocr_receipt
 from .roll_forward import roll_forward_workspace
@@ -149,6 +180,7 @@ from .workspaces import (
     VALID_FILING_STATUSES,
     add_bank_account,
     create_workspace,
+    delete_workspace,
     get_workspace,
     list_bank_accounts,
     list_workspaces,
@@ -676,6 +708,17 @@ def run_local_llm_chat(
             if "MANDATORY TOOL ROUTING" not in (sys_prompt or ""):
                 sys_prompt = (sys_prompt or "") + nudge
 
+    # Deterministic LocalCPA product-help grounding (zero schema-token bloat on SMB_ASK_TOOLS).
+    # Pure app-usage questions answer directly from exact UI snippets without spurious SQL tool calls;
+    # hybrid questions ("how do I bulk approve my 39 ready payees?") keep tools + inject exact UI steps.
+    app_help_ctx = format_app_help_context(user_message)
+    if app_help_ctx:
+        if system_prompt is None and is_pure_app_help_question(user_message):
+            sys_prompt = APP_HELP_PURE_SYSTEM_PROMPT + "\n\n" + app_help_ctx
+            tools = []
+        else:
+            sys_prompt = (sys_prompt or "") + APP_HELP_HYBRID_ADDENDUM + "\n\n" + app_help_ctx
+
     _emit({
         "event": "start",
         "model": model,
@@ -713,10 +756,9 @@ def run_local_llm_chat(
 
         if use_ollama_native and ollama_url is not None:
             stream_native = on_event is not None
-            ollama_payload = {
+            ollama_payload: Dict[str, Any] = {
                 "model": model,
                 "messages": ollama_messages,
-                "tools": tools,
                 "think": not no_think,
                 "stream": stream_native,
                 "options": {
@@ -725,6 +767,8 @@ def run_local_llm_chat(
                     "num_ctx": 16384,
                 },
             }
+            if tools:
+                ollama_payload["tools"] = tools
             req_native = urllib.request.Request(
                 ollama_url,
                 data=json.dumps(ollama_payload).encode("utf-8"),
@@ -787,11 +831,12 @@ def run_local_llm_chat(
             payload: Dict[str, Any] = {
                 "model": model,
                 "messages": messages,
-                "tools": tools,
                 "temperature": 0,
                 "dry_multiplier": 0.0,
                 "max_tokens": max_tokens,
             }
+            if tools:
+                payload["tools"] = tools
             if stream_openai:
                 payload["stream"] = True
             if no_think:
@@ -1082,6 +1127,223 @@ def _require_slug_from_body(body: Dict[str, Any]) -> str:
     return validate_workspace_slug(raw)
 
 
+def _effective_allow_private_lan(requested: bool, *, data_dir: Optional[Path] = None) -> bool:
+    """Permit private LAN egress only when BOTH requested AND explicitly enabled in preferences."""
+    if not requested:
+        return False
+    return load_preferences(data_dir=data_dir).get("lan_server_enabled") is True
+
+
+_GITHUB_LATEST_RELEASE_API_URL = "https://api.github.com/repos/mozap01/localcpa/releases/latest"
+_GITHUB_LATEST_RELEASE_WEB_URL = "https://github.com/mozap01/localcpa/releases/latest"
+_GITHUB_ALLOWED_RELEASE_PREFIX = "https://github.com/mozap01/localcpa/releases/"
+
+
+def _parse_semver_parts(ver: str) -> Optional[Tuple[Tuple[int, ...], int]]:
+    clean = str(ver or "").strip().lstrip("vV")
+    m = re.match(r"^(\d+(?:\.\d+)*)(.*)$", clean)
+    if not m:
+        return None
+    nums = tuple(int(p) for p in m.group(1).split("."))
+    rest = m.group(2).strip()
+    is_prerelease = 0 if rest.startswith("-") else 1
+    return (nums, is_prerelease)
+
+
+def _is_newer_version(current_ver: str, latest_ver: str) -> bool:
+    cur = _parse_semver_parts(current_ver)
+    lat = _parse_semver_parts(latest_ver)
+    if cur is None or lat is None:
+        return False
+    max_len = max(len(cur[0]), len(lat[0]))
+    cur_pad = cur[0] + (0,) * (max_len - len(cur[0]))
+    lat_pad = lat[0] + (0,) * (max_len - len(lat[0]))
+    return (lat_pad, lat[1]) > (cur_pad, cur[1])
+
+
+def _build_updates_ssl_context() -> ssl.SSLContext:
+    ctx = ssl.create_default_context()
+    sys_pem = Path("/etc/ssl/cert.pem")
+    if sys_pem.is_file():
+        try:
+            ctx.load_verify_locations(cafile=str(sys_pem))
+        except ssl.SSLError:
+            pass
+    try:
+        import certifi  # type: ignore[import-not-found]
+
+        ca_path = certifi.where()
+        if ca_path and Path(ca_path).is_file():
+            ctx.load_verify_locations(cafile=ca_path)
+    except Exception:
+        pass
+    return ctx
+
+
+def _is_updates_ssl_cert_error(exc: BaseException) -> bool:
+    if isinstance(exc, ssl.SSLCertVerificationError):
+        return True
+    if isinstance(exc, urllib.error.URLError) and isinstance(exc.reason, ssl.SSLCertVerificationError):
+        return True
+    return "CERTIFICATE_VERIFY_FAILED" in str(exc)
+
+
+def _find_os_curl_binary() -> Optional[str]:
+    if os.name == "nt":
+        sys_root = Path(os.environ.get("SystemRoot") or r"C:\Windows")
+        win_curl = sys_root / "System32" / "curl.exe"
+        if win_curl.is_file():
+            return str(win_curl)
+    for cand in ("/usr/bin/curl", shutil.which("curl") or ""):
+        if cand and Path(cand).is_file():
+            return cand
+    return None
+
+
+def _fetch_latest_release_json(*, timeout: float = 6.0) -> Dict[str, Any]:
+    """
+    Fetch strictly allowlisted GitHub Releases latest metadata with zero cookies/telemetry.
+    Uses verified TLS (`certifi` + OS roots) with OS-native `curl` fallback on cert errors.
+    """
+    headers = {
+        "Accept": "application/vnd.github+json",
+        "User-Agent": "LocalCPA",
+    }
+    req = urllib.request.Request(_GITHUB_LATEST_RELEASE_API_URL, headers=headers, method="GET")
+    opener = urllib.request.build_opener(
+        urllib.request.HTTPSHandler(context=_build_updates_ssl_context()),
+        _NoRedirectHandler(),
+    )
+    try:
+        with opener.open(req, timeout=timeout) as resp:
+            raw = resp.read(262_144)
+        parsed = json.loads(raw.decode("utf-8", errors="replace"))
+        if not isinstance(parsed, dict):
+            raise ValueError("Unexpected response from GitHub Releases.")
+        return parsed
+    except Exception as exc:
+        if not _is_updates_ssl_cert_error(exc):
+            raise
+        curl_bin = _find_os_curl_binary()
+        if not curl_bin:
+            raise
+        cmd = [
+            curl_bin,
+            "-fsS",
+            "--proto",
+            "=https",
+            "--max-redirs",
+            "0",
+            "--max-time",
+            str(max(1, int(timeout))),
+            "-H",
+            "Accept: application/vnd.github+json",
+            "-H",
+            "User-Agent: LocalCPA",
+            _GITHUB_LATEST_RELEASE_API_URL,
+        ]
+        proc = subprocess.run(
+            cmd,
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            timeout=timeout + 2.0,
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+            check=False,
+        )
+        if proc.returncode != 0:
+            raise urllib.error.URLError(proc.stderr.decode("utf-8", errors="replace").strip() or "curl failed")
+        parsed = json.loads(proc.stdout[:262_144].decode("utf-8", errors="replace"))
+        if not isinstance(parsed, dict):
+            raise ValueError("Unexpected response from GitHub Releases.")
+        return parsed
+
+
+def check_for_updates(*, timeout: float = 6.0) -> Dict[str, Any]:
+    """
+    Opt-in manual update check against GitHub Releases (`mozap01/localcpa`).
+    Never runs in the background; sends zero client/telemetry data; fails cleanly offline.
+    """
+    current_ver = str(__version__).strip().lstrip("vV")
+    try:
+        data = _fetch_latest_release_json(timeout=timeout)
+        tag = str(data.get("tag_name") or "").strip()
+        latest_ver = tag.lstrip("vV")
+        if not latest_ver or _parse_semver_parts(latest_ver) is None:
+            raise ValueError("Missing or invalid release tag_name.")
+        raw_url = str(data.get("html_url") or "").strip()
+        release_url = (
+            raw_url
+            if raw_url.startswith(_GITHUB_ALLOWED_RELEASE_PREFIX)
+            else _GITHUB_LATEST_RELEASE_WEB_URL
+        )
+        published_at = str(data.get("published_at") or "").strip()
+        raw_summary = str(data.get("body") or data.get("name") or "").strip()
+        summary = " ".join(raw_summary.split())[:300]
+        return {
+            "current_version": current_ver,
+            "latest_version": latest_ver,
+            "update_available": _is_newer_version(current_ver, latest_ver),
+            "release_url": release_url,
+            "published_at": published_at,
+            "summary": summary,
+        }
+    except Exception:
+        return {
+            "current_version": current_ver,
+            "update_available": False,
+            "offline": True,
+            "error": "Could not reach GitHub Releases (computer appears offline).",
+        }
+
+
+def _probe_lan_llm_endpoint(base_url: str, *, timeout: float = 2.0) -> Dict[str, Any]:
+    """
+    Probe a private Office LAN (RFC-1918 / loopback) OpenAI-compatible or Ollama LLM endpoint
+    via pinned IP, proxy-free, redirect-blocked opener. Strictly rejects public & cloud metadata IPs.
+    """
+    clean_url = normalize_lan_server_url(base_url)
+    validated_ips, orig_host, port = resolve_and_validate_ips(clean_url, allow_private_lan=True)
+    opener = build_pinned_opener(validated_ips, orig_host)
+    parsed = urllib.parse.urlparse(clean_url)
+    root_url = f"{parsed.scheme}://{parsed.netloc}"
+
+    models: List[str] = []
+    last_err = ""
+    for probe_url, kind in ((f"{clean_url.rstrip('/')}/models", "openai"), (f"{root_url}/api/tags", "ollama")):
+        req = urllib.request.Request(probe_url, method="GET")
+        try:
+            with opener.open(req, timeout=timeout) as resp:
+                raw = resp.read(262_144)
+                data = json.loads(raw.decode("utf-8", errors="replace"))
+                if kind == "openai" and isinstance(data, dict) and isinstance(data.get("data"), list):
+                    for item in data["data"]:
+                        if isinstance(item, dict) and item.get("id"):
+                            models.append(str(item["id"]).strip())
+                elif kind == "ollama" and isinstance(data, dict) and isinstance(data.get("models"), list):
+                    for item in data["models"]:
+                        if isinstance(item, dict) and item.get("name"):
+                            models.append(str(item["name"]).strip())
+                return {
+                    "reachable": True,
+                    "base_url": clean_url,
+                    "host": orig_host,
+                    "port": port,
+                    "models": list(dict.fromkeys([m for m in models if m])),
+                }
+        except Exception as exc:
+            last_err = str(exc)
+
+    return {
+        "reachable": False,
+        "base_url": clean_url,
+        "host": orig_host,
+        "port": port,
+        "models": [],
+        "error": last_err or "Could not reach LAN LLM server.",
+    }
+
+
 def _load_workspace_detail(slug: str, data_dir: Optional[Path] = None) -> Dict[str, Any]:
     paths = resolve_workspace_paths(slug, data_dir=data_dir)
     ws = get_workspace(paths.slug, data_dir=data_dir)
@@ -1093,11 +1355,14 @@ def _load_workspace_detail(slug: str, data_dir: Optional[Path] = None) -> Dict[s
     active_lock: Optional[Dict[str, Any]] = None
     tax_profile: Optional[Dict[str, Any]] = None
     est_payments: List[Dict[str, Any]] = []
+    documents_count = 0
 
     con = open_workspace_ledger_ro(paths.slug, data_dir=data_dir)
     try:
         smb = has_smb_schema(con)
         if smb:
+            doc_cnt_row = con.execute("SELECT COUNT(*) AS cnt FROM source_documents").fetchone()
+            documents_count = int(doc_cnt_row["cnt"]) if doc_cnt_row is not None else 0
             rows = con.execute(
                 """
                 SELECT a.code, a.name, a.acct_type, a.normal_side,
@@ -1143,6 +1408,9 @@ def _load_workspace_detail(slug: str, data_dir: Optional[Path] = None) -> Dict[s
         "active_lock": active_lock,
         "tax_profile": tax_profile,
         "est_tax_payments": est_payments,
+        "documents_count": documents_count,
+        "client_context": get_client_context(slug, data_dir=data_dir),
+        "writeup_brief": get_saved_writeup_brief(slug, data_dir=data_dir),
     }
 
 
@@ -1618,6 +1886,33 @@ def create_server(
                                             "models": [active_alias],
                                         }
                                     ] + endpoints
+                    prefs = load_preferences(data_dir=ddir)
+                    if prefs.get("lan_server_enabled") and prefs.get("lan_server_url"):
+                        try:
+                            lan_probe = _probe_lan_llm_endpoint(str(prefs["lan_server_url"]), timeout=1.5)
+                        except Exception:
+                            lan_probe = {"reachable": False}
+                        if lan_probe.get("reachable"):
+                            existing_urls = {str(e.get("base_url") or "").rstrip("/") for e in endpoints}
+                            lan_base = str(lan_probe["base_url"]).rstrip("/")
+                            if lan_base not in existing_urls:
+                                lan_models = list(lan_probe.get("models") or [])
+                                pref_m = str(prefs.get("lan_server_model") or "").strip()
+                                if pref_m and pref_m in lan_models:
+                                    lan_models = [pref_m] + [m for m in lan_models if m != pref_m]
+                                elif pref_m and not lan_models:
+                                    lan_models = [pref_m]
+                                endpoints = [
+                                    {
+                                        "name": f"Office LAN GPU Server ({lan_probe.get('host', 'LAN')})",
+                                        "base_url": lan_probe["base_url"],
+                                        "status": "online",
+                                        "reachable": True,
+                                        "is_lan": True,
+                                        "allow_private_lan": True,
+                                        "models": lan_models,
+                                    }
+                                ] + endpoints
                     self._send_json({"endpoints": endpoints})
                 elif p == "/api/doctor":
                     doc = run_doctor(probe_llms=True, data_dir=ddir)
@@ -1650,6 +1945,37 @@ def create_server(
                     slug = _require_slug_from_qs(qs)
                     ba_id = _parse_optional_int(_qs_first(qs, "bank_account_id"), "bank_account_id")
                     self._send_json({"batches": list_import_batches(slug, bank_account_id=ba_id, data_dir=ddir)})
+                elif p == "/api/preferences":
+                    self._send_json(load_preferences(data_dir=ddir))
+                elif p == "/api/smb/documents":
+                    slug = _require_slug_from_qs(qs)
+                    q_str = _qs_first(qs, "q")
+                    tag_str = _qs_first(qs, "tag")
+                    self._send_json(
+                        list_workspace_documents(
+                            slug,
+                            q=q_str,
+                            tag=tag_str,
+                            data_dir=ddir,
+                        )
+                    )
+                elif p == "/api/smb/documents/file":
+                    slug = _require_slug_from_qs(qs)
+                    doc_id = _parse_int_strict(_qs_first(qs, "document_id"), "document_id")
+                    try:
+                        finfo = load_workspace_document_file(slug, doc_id, data_dir=ddir)
+                    except FileNotFoundError as exc:
+                        raise _NotFoundError(str(exc)) from exc
+                    safe_fname = re.sub(r"[^A-Za-z0-9._-]", "_", str(finfo["filename"] or f"document_{doc_id}"))
+                    self._send_bytes(
+                        finfo["content"],
+                        finfo["mime_type"],
+                        extra_headers={
+                            "Content-Disposition": f'attachment; filename="{safe_fname}"',
+                            "Content-Security-Policy": "default-src 'none'; sandbox",
+                            "X-Frame-Options": "DENY",
+                        },
+                    )
                 elif p == "/api/smb/review-queue":
                     slug = _require_slug_from_qs(qs)
                     st = _qs_first(qs, "status")
@@ -2006,7 +2332,9 @@ def create_server(
                         )
                     clen = self._parse_content_length(MAX_UPLOAD_BYTES)
                     slug = _require_slug_from_qs(qs)
-                    ba_id = _parse_int_strict(_qs_first(qs, "bank_account_id"), "bank_account_id")
+                    ba_raw = (_qs_first(qs, "bank_account_id") or "").strip()
+                    auto_route = (_qs_first(qs, "auto_route", "") or "").strip().lower() in ("1", "true", "yes") or ba_raw == "auto"
+                    save_supporting = (_qs_first(qs, "save_supporting", "") or "").strip().lower() in ("1", "true", "yes")
                     filename = _qs_first(qs, "filename", "statement.csv") or "statement.csv"
                     opening_cents = _parse_cents_field(
                         {"opening_cents": _qs_first(qs, "opening_cents"), "opening": _qs_first(qs, "opening")},
@@ -2023,6 +2351,85 @@ def create_server(
                     csv_preset = _qs_first(qs, "csv_preset", "auto") or "auto"
                     self._body_consumed = True
                     csv_bytes = self.rfile.read(clen)
+
+                    head_txt_full = csv_bytes[:4096].decode("utf-8", errors="ignore")
+                    head_txt = head_txt_full[:2048].lower()
+                    if (
+                        ("balances for account" in head_txt and "account value" in head_txt)
+                        or ("market value" in head_txt and "cash" in head_txt)
+                    ):
+                        if save_supporting:
+                            filed = file_supporting_document(
+                                slug,
+                                csv_bytes,
+                                filename=filename,
+                                mime_type="text/csv",
+                                detected_label="Account Balance Snapshot CSV",
+                                extracted_text=head_txt_full,
+                                data_dir=ddir,
+                            )
+                            self._send_json(filed)
+                            return
+                        if auto_route:
+                            raise ValueError(
+                                "Detected Account Balance Snapshot CSV (not a transaction history export). "
+                                "Export a Transactions / Activity CSV from your bank or brokerage instead."
+                            )
+
+                    routed_meta: Optional[Dict[str, Any]] = None
+                    if auto_route:
+                        from .pdf_intake import _detect_institution_display, _extract_last4_from_filename
+                        fn_l4 = _extract_last4_from_filename(filename)
+                        fn_low = filename.lower()
+                        first_line = next((ln.strip() for ln in head_txt.splitlines() if ln.strip()), "")
+                        first_line_compact = re.sub(r"[\ufeff\s\"']+", "", first_line)
+                        amex_cue = any(
+                            cue in fn_low or cue in head_txt
+                            for cue in ("amex", "american express", "americanexpress")
+                        )
+                        looks_cc = (
+                            ("transaction date" in head_txt and "post date" in head_txt and "category" in head_txt)
+                            or "card member" in head_txt
+                            or "card no." in head_txt
+                            or ("date" in head_txt and "category" in head_txt and "original description" in head_txt)
+                            or ("posted date" in head_txt and "payee" in head_txt)
+                            or ("date,description,amount" in first_line_compact and amex_cue)
+                        )
+                        desired_kind = "credit_card" if looks_cc else "checking"
+                        existing_accts = list_bank_accounts(slug, data_dir=ddir)
+                        matched = None
+                        if fn_l4:
+                            for a in existing_accts:
+                                a_l4 = re.sub(r"\D", "", str(a.get("last4") or ""))[-4:]
+                                a_kind = str(a.get("kind") or "checking").strip().lower()
+                                if a_l4 == fn_l4 and a_kind == desired_kind:
+                                    matched = a
+                                    break
+                        if matched is not None:
+                            ba_id = int(matched["id"])
+                            auto_created = False
+                            routed_acct = matched
+                        else:
+                            routed_acct, auto_created = resolve_or_create_routed_account(
+                                slug,
+                                kind=desired_kind,
+                                institution=_detect_institution_display("", filename),
+                                last4=fn_l4,
+                                data_dir=ddir,
+                            )
+                            ba_id = int(routed_acct["id"])
+                        lbl_inst = routed_acct.get("institution") or ("Credit Card" if routed_acct.get("kind") == "credit_card" else "Checking")
+                        lbl_l4 = f" ····{routed_acct['last4']}" if routed_acct.get("last4") else ""
+                        routed_meta = {
+                            "id": ba_id,
+                            "account_code": routed_acct.get("account_code", ""),
+                            "kind": routed_acct.get("kind", "checking"),
+                            "label": f"{routed_acct.get('account_code', '')} · {lbl_inst}{lbl_l4}".strip(),
+                            "auto_created": auto_created,
+                        }
+                    else:
+                        ba_id = _parse_int_strict(ba_raw, "bank_account_id")
+
                     res = import_bank_csv(
                         slug,
                         ba_id,
@@ -2035,6 +2442,8 @@ def create_server(
                         csv_preset=csv_preset,
                         data_dir=ddir,
                     )
+                    if routed_meta is not None:
+                        res["routed_account"] = routed_meta
                     self._send_json(res)
                     return
 
@@ -2047,7 +2456,9 @@ def create_server(
                         )
                     clen = self._parse_content_length(MAX_UPLOAD_BYTES)
                     slug = _require_slug_from_qs(qs)
-                    ba_id = _parse_int_strict(_qs_first(qs, "bank_account_id"), "bank_account_id")
+                    ba_raw = (_qs_first(qs, "bank_account_id") or "").strip()
+                    auto_route = (_qs_first(qs, "auto_route", "") or "").strip().lower() in ("1", "true", "yes") or ba_raw == "auto"
+                    save_supporting = (_qs_first(qs, "save_supporting", "") or "").strip().lower() in ("1", "true", "yes")
                     filename = _qs_first(qs, "filename", "statement.pdf") or "statement.pdf"
                     opening_cents = _parse_cents_field(
                         {"opening_cents": _qs_first(qs, "opening_cents"), "opening": _qs_first(qs, "opening")},
@@ -2070,13 +2481,54 @@ def create_server(
                     vision_model = _qs_first(qs, "vision_model")
                     vision_backend = _qs_first(qs, "vision_backend", "auto") or "auto"
                     lan_raw = (_qs_first(qs, "allow_private_lan", "") or "").strip().lower()
-                    allow_private_lan = lan_raw in ("1", "true", "yes")
+                    allow_private_lan = _effective_allow_private_lan(
+                        lan_raw in ("1", "true", "yes"), data_dir=ddir
+                    )
                     self._body_consumed = True
                     pdf_bytes = self.rfile.read(clen)
                     if not pdf_bytes[:5] == PDF_MAGIC:
                         raise _UnsupportedMediaTypeError(
                             "That file does not appear to be a valid PDF document. Please select a standard PDF statement downloaded from your bank."
                         )
+
+                    if save_supporting:
+                        supporting_info = detect_supporting_pdf(pdf_bytes, filename=filename)
+                        if supporting_info is not None:
+                            filed = file_supporting_document(
+                                slug,
+                                pdf_bytes,
+                                filename=filename,
+                                mime_type="application/pdf",
+                                detected_label=supporting_info["label"],
+                                extracted_text=supporting_info.get("text", ""),
+                                data_dir=ddir,
+                            )
+                            self._send_json(filed)
+                            return
+
+                    routed_meta_pdf: Optional[Dict[str, Any]] = None
+                    if auto_route:
+                        route_info = classify_pdf_for_routing(pdf_bytes, filename=filename)
+                        routed_acct, auto_created = resolve_or_create_routed_account(
+                            slug,
+                            kind=route_info["kind"],
+                            institution=route_info["institution"],
+                            last4=route_info["last4"],
+                            data_dir=ddir,
+                        )
+                        ba_id = int(routed_acct["id"])
+                        lbl_inst = routed_acct.get("institution") or ("Credit Card" if routed_acct.get("kind") == "credit_card" else "Checking")
+                        lbl_l4 = f" ····{routed_acct['last4']}" if routed_acct.get("last4") else ""
+                        routed_meta_pdf = {
+                            "id": ba_id,
+                            "account_code": routed_acct.get("account_code", ""),
+                            "kind": routed_acct.get("kind", "checking"),
+                            "label": f"{routed_acct.get('account_code', '')} · {lbl_inst}{lbl_l4}".strip(),
+                            "auto_created": auto_created,
+                        }
+                    else:
+                        ba_id = _parse_int_strict(ba_raw, "bank_account_id")
+
                     res = import_bank_pdf(
                         slug,
                         ba_id,
@@ -2095,6 +2547,8 @@ def create_server(
                         allow_private_lan=allow_private_lan,
                         data_dir=ddir,
                     )
+                    if routed_meta_pdf is not None:
+                        res["routed_account"] = routed_meta_pdf
                     self._send_json(res)
                     return
 
@@ -2202,7 +2656,9 @@ def create_server(
                         allow_ledger_writes=to_bool(body.get("allow_ledger_writes", False)),
                         workspace_slug=ws_slug,
                         data_dir=ddir,
-                        allow_private_lan=to_bool(body.get("allow_private_lan", False)),
+                        allow_private_lan=_effective_allow_private_lan(
+                            to_bool(body.get("allow_private_lan", False)), data_dir=ddir
+                        ),
                         no_think=to_bool(body.get("no_think", False)),
                         tool_scope=body.get("tool_scope"),
                     )
@@ -2237,7 +2693,9 @@ def create_server(
                             allow_ledger_writes=to_bool(body.get("allow_ledger_writes", False)),
                             workspace_slug=ws_slug_stream,
                             data_dir=ddir,
-                            allow_private_lan=to_bool(body.get("allow_private_lan", False)),
+                            allow_private_lan=_effective_allow_private_lan(
+                                to_bool(body.get("allow_private_lan", False)), data_dir=ddir
+                            ),
                             no_think=to_bool(body.get("no_think", False)),
                             tool_scope=body.get("tool_scope"),
                             on_event=_write_ndjson,
@@ -2270,6 +2728,14 @@ def create_server(
                         seed_default_bank=to_bool(body.get("seed_default_bank", False)),
                         data_dir=ddir,
                     )
+                    if body.get("account_mix") is not None or body.get("business_summary") is not None:
+                        update_client_context(
+                            slug,
+                            account_mix=body.get("account_mix"),
+                            industry=str(body.get("industry", "")),
+                            business_summary=body.get("business_summary"),
+                            data_dir=ddir,
+                        )
                     self._send_json(res)
                 elif p == "/api/smb/roll-forward":
                     src_slug = str(body.get("source_slug") or body.get("slug") or "").strip()
@@ -2320,6 +2786,39 @@ def create_server(
                             data_dir=ddir,
                         )
                     )
+                elif p == "/api/smb/documents/tags":
+                    slug = _require_slug_from_body(body)
+                    doc_id = _parse_int_strict(body.get("document_id"), "document_id")
+                    add_raw = body.get("add")
+                    remove_raw = body.get("remove")
+                    replace_raw = body.get("tags")
+                    add_list: List[str] = []
+                    if isinstance(add_raw, list):
+                        add_list.extend(str(x) for x in add_raw)
+                    elif isinstance(add_raw, str) and add_raw.strip():
+                        add_list.append(add_raw)
+                    if body.get("add_tag"):
+                        add_list.append(str(body.get("add_tag")))
+                    rem_list: List[str] = []
+                    if isinstance(remove_raw, list):
+                        rem_list.extend(str(x) for x in remove_raw)
+                    elif isinstance(remove_raw, str) and remove_raw.strip():
+                        rem_list.append(remove_raw)
+                    if body.get("remove_tag"):
+                        rem_list.append(str(body.get("remove_tag")))
+                    rep_list: Optional[List[str]] = None
+                    if isinstance(replace_raw, list):
+                        rep_list = [str(x) for x in replace_raw]
+                    self._send_json(
+                        update_document_tags(
+                            slug,
+                            doc_id,
+                            add=add_list,
+                            remove=rem_list,
+                            replace=rep_list,
+                            data_dir=ddir,
+                        )
+                    )
                 elif p == "/api/smb/bank-accounts":
                     slug = _require_slug_from_body(body)
                     opening_cents = _parse_cents_field(body, "opening_balance_cents", "opening_balance", default=0)
@@ -2341,6 +2840,137 @@ def create_server(
                     slug = _require_slug_from_body(body)
                     window_days = _parse_int_strict(body.get("window_days", 4), "window_days")
                     self._send_json(pair_transfers(slug, window_days=window_days, data_dir=ddir))
+                elif p == "/api/preferences":
+                    self._send_json(save_preferences(body, data_dir=ddir))
+                elif p == "/api/llms/test-lan":
+                    raw_url = str(body.get("base_url") or body.get("lan_server_url") or "").strip()
+                    if not raw_url:
+                        raise ValueError("base_url is required (e.g., http://192.168.1.50:18090/v1).")
+                    norm_url = normalize_lan_server_url(raw_url)
+                    self._send_json(_probe_lan_llm_endpoint(norm_url, timeout=2.5))
+                elif p == "/api/smb/workspace/delete":
+                    slug = _require_slug_from_body(body)
+                    confirm_slug = str(body.get("confirm_slug") or "").strip()
+                    self._send_json(delete_workspace(slug, confirm_slug=confirm_slug, data_dir=ddir))
+                elif p == "/api/smb/client-context/parse-note":
+                    self._send_json(
+                        parse_client_ramble_to_config(
+                            str(body.get("ramble_text") or body.get("text") or ""),
+                            client_name=str(body.get("client_name") or "").strip(),
+                            base_url=str(body.get("base_url") or "").strip() or None,
+                            model=str(body.get("model") or "").strip() or None,
+                            allow_private_lan=_effective_allow_private_lan(
+                                to_bool(body.get("allow_private_lan", False)), data_dir=ddir
+                            ),
+                        )
+                    )
+                elif p == "/api/smb/client-context":
+                    slug = _require_slug_from_body(body)
+                    self._send_json(
+                        update_client_context(
+                            slug,
+                            account_mix=body.get("account_mix"),
+                            industry=body.get("industry"),
+                            business_summary=body.get("business_summary"),
+                            data_dir=ddir,
+                        )
+                    )
+                elif p == "/api/smb/writeup-brief/generate":
+                    slug = _require_slug_from_body(body)
+                    self._send_json(
+                        generate_writeup_brief(
+                            slug,
+                            base_url=str(body.get("base_url") or "").strip() or None,
+                            model=str(body.get("model") or "").strip() or None,
+                            allow_private_lan=_effective_allow_private_lan(
+                                to_bool(body.get("allow_private_lan", False)), data_dir=ddir
+                            ),
+                            data_dir=ddir,
+                        )
+                    )
+                elif p == "/api/smb/writeup-brief/save":
+                    slug = _require_slug_from_body(body)
+                    self._send_json(
+                        save_writeup_brief(
+                            slug,
+                            str(body.get("text") or ""),
+                            source="cpa_edited",
+                            data_dir=ddir,
+                        )
+                    )
+                elif p == "/api/smb/review/approve-batch":
+                    slug = _require_slug_from_body(body)
+                    items = body.get("items")
+                    if not isinstance(items, list) or not items:
+                        raise ValueError("items must be a non-empty list.")
+                    actor = str(body.get("actor", "cpa"))
+                    approved_groups = 0
+                    approved_txns = 0
+                    errors_list: List[str] = []
+                    for item in items:
+                        if not isinstance(item, dict):
+                            errors_list.append("Each batch item must be a JSON object.")
+                            continue
+                        act = str(item.get("action", "approve")).strip().lower()
+                        if act not in ("approve", "owner_draw", "transfer"):
+                            errors_list.append(
+                                f"Unsupported batch action {act!r}; expected 'approve', 'owner_draw', or 'transfer'."
+                            )
+                            continue
+                        try:
+                            if act == "owner_draw":
+                                tids = [_parse_int_strict(x, "bank_txn_ids") for x in (item.get("bank_txn_ids") or [])]
+                                if tids:
+                                    res_od = mark_owner_draw(slug, tids, actor=actor, data_dir=ddir)
+                                    cnt = int(res_od.get("updated_count", 0))
+                                    if cnt > 0:
+                                        approved_groups += 1
+                                        approved_txns += cnt
+                            elif act == "transfer":
+                                tx_entries = item.get("transactions") or []
+                                cnt_here = 0
+                                try:
+                                    for te in tx_entries:
+                                        if not isinstance(te, dict):
+                                            continue
+                                        tid = _parse_int_strict(te.get("bank_txn_id"), "bank_txn_id")
+                                        pid = _parse_optional_int(te.get("paired_bank_txn_id"), "paired_bank_txn_id")
+                                        mark_transfer(slug, tid, paired_bank_txn_id=pid, actor=actor, data_dir=ddir)
+                                        cnt_here += 1
+                                finally:
+                                    if cnt_here > 0:
+                                        approved_groups += 1
+                                        approved_txns += cnt_here
+                            else:
+                                tids = [_parse_int_strict(x, "bank_txn_ids") for x in (item.get("bank_txn_ids") or [])]
+                                tgt = str(item.get("target_account_code", "")).strip()
+                                if tids and not tgt:
+                                    raise ValueError("target_account_code is required for action 'approve'.")
+                                if tids and tgt:
+                                    res_ap = approve_transactions(
+                                        slug,
+                                        tids,
+                                        target_account_code=tgt,
+                                        actor=actor,
+                                        data_dir=ddir,
+                                    )
+                                    cnt = int(res_ap.get("updated_count", 0))
+                                    if cnt > 0:
+                                        approved_groups += 1
+                                        approved_txns += cnt
+                        except Exception as exc:
+                            errors_list.append(str(exc))
+                    batch_payload: Dict[str, Any] = {
+                        "slug": slug,
+                        "approved_groups": approved_groups,
+                        "approved_txns": approved_txns,
+                        "errors": errors_list,
+                    }
+                    if approved_groups == 0 and errors_list:
+                        batch_payload["error"] = errors_list[0]
+                        self._send_json(batch_payload, HTTPStatus.BAD_REQUEST)
+                    else:
+                        self._send_json(batch_payload)
                 elif p == "/api/smb/review/approve":
                     slug = _require_slug_from_body(body)
                     txn_ids = [_parse_int_strict(x, "bank_txn_ids") for x in (body.get("bank_txn_ids") or [])]
@@ -2644,19 +3274,27 @@ def create_server(
                     self._send_json(_add_est_tax_payment(slug, body, data_dir=ddir))
                 elif p == "/api/smb/classify":
                     slug = _require_slug_from_body(body)
+                    raw_max_g = body.get("max_groups")
+                    max_g = None if raw_max_g is None else _parse_int_strict(raw_max_g, "max_groups")
                     self._send_json(
                         classify_uncovered_payees(
                             slug,
                             base_url=str(body.get("base_url", "http://127.0.0.1:11434/v1")),
                             model=str(body.get("model", "qwen3:8b")),
-                            max_groups=_parse_int_strict(body.get("max_groups", 100), "max_groups"),
-                            allow_private_lan=to_bool(body.get("allow_private_lan", False)),
+                            max_groups=max_g,
+                            strictness=str(body.get("strictness") or "").strip() or None,
+                            escalation_base_url=str(body.get("escalation_base_url") or "").strip() or None,
+                            escalation_model=str(body.get("escalation_model") or "").strip() or None,
+                            allow_private_lan=_effective_allow_private_lan(
+                                to_bool(body.get("allow_private_lan", False)), data_dir=ddir
+                            ),
                             data_dir=ddir,
                         )
                     )
                 elif p == "/api/smb/classify/stream":
                     slug = _require_slug_from_body(body)
-                    max_g = _parse_int_strict(body.get("max_groups", 100), "max_groups")
+                    raw_max_g = body.get("max_groups")
+                    max_g = None if raw_max_g is None else _parse_int_strict(raw_max_g, "max_groups")
                     self.send_response(HTTPStatus.OK)
                     self.send_header("Content-Type", "application/x-ndjson; charset=utf-8")
                     self.send_header("X-Content-Type-Options", "nosniff")
@@ -2676,7 +3314,12 @@ def create_server(
                             base_url=str(body.get("base_url", "http://127.0.0.1:11434/v1")),
                             model=str(body.get("model", "qwen3:8b")),
                             max_groups=max_g,
-                            allow_private_lan=to_bool(body.get("allow_private_lan", False)),
+                            strictness=str(body.get("strictness") or "").strip() or None,
+                            escalation_base_url=str(body.get("escalation_base_url") or "").strip() or None,
+                            escalation_model=str(body.get("escalation_model") or "").strip() or None,
+                            allow_private_lan=_effective_allow_private_lan(
+                                to_bool(body.get("allow_private_lan", False)), data_dir=ddir
+                            ),
                             data_dir=ddir,
                             on_progress=_write_cls_ndjson,
                         )
@@ -2747,7 +3390,9 @@ def create_server(
                     model = str(body.get("model") or "").strip() or None
                     base_url = str(body.get("base_url") or DEFAULT_OLLAMA_URL).strip()
                     backend = str(body.get("backend") or "auto").strip().lower()
-                    allow_private_lan = bool(body.get("allow_private_lan", False))
+                    allow_private_lan = _effective_allow_private_lan(
+                        to_bool(body.get("allow_private_lan", False)), data_dir=ddir
+                    )
                     win = _parse_int_strict(body.get("window_days", 7), "window_days")
                     self._send_json(
                         ocr_receipt(
@@ -2805,6 +3450,8 @@ def create_server(
                 elif p == "/api/setup/local-voice/remove":
                     vmgr = self.server.local_voice_manager  # type: ignore[attr-defined]
                     self._send_json(vmgr.remove_downloads())
+                elif p == "/api/check-updates":
+                    self._send_json(check_for_updates())
                 elif p == "/api/shutdown":
                     if not allow_shutdown:
                         self._send_json(

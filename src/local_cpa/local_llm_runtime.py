@@ -285,6 +285,54 @@ def get_default_runtime_dir(data_dir: Optional[Path] = None) -> Path:
     return base / "runtime"
 
 
+def get_installed_engine_receipt(data_dir: Optional[Path] = None) -> Optional[Dict[str, object]]:
+    """Return parsed `<data_dir>/runtime/llama/engine_receipt.json` if present and valid."""
+    receipt_path = get_default_runtime_dir(data_dir) / "llama" / "engine_receipt.json"
+    if not receipt_path.is_file():
+        return None
+    try:
+        raw = json.loads(receipt_path.read_text(encoding="utf-8"))
+        return raw if isinstance(raw, dict) else None
+    except Exception:
+        return None
+
+
+def is_managed_engine_outdated(
+    data_dir: Optional[Path],
+    eng_spec: Optional[EngineArtifactSpec],
+    bin_path: Optional[Path] = None,
+) -> bool:
+    """
+    Return True only when LocalCPA's own managed `llama-server` inside `<data_dir>/runtime/llama/`
+    has an `engine_receipt.json` whose pinned SHA-256 or engine_id no longer matches `eng_spec`.
+
+    Bundled siblings, system PATH binaries, and manually dropped binaries without a managed receipt
+    are never treated as outdated or overwritten.
+    """
+    if eng_spec is None:
+        return False
+    resolved_bin = bin_path if bin_path is not None else find_llama_server_binary(data_dir)
+    if resolved_bin is None:
+        return False
+    managed_dir = get_default_runtime_dir(data_dir) / "llama"
+    try:
+        if resolved_bin.resolve().parent != managed_dir.resolve():
+            return False
+    except OSError:
+        return False
+    receipt = get_installed_engine_receipt(data_dir)
+    if not isinstance(receipt, dict):
+        return False
+    installed_sha = str(receipt.get("sha256") or "").strip().lower()
+    installed_id = str(receipt.get("engine_id") or "").strip()
+    if not installed_sha:
+        return False
+    return (
+        installed_sha != eng_spec.expected_sha256.lower()
+        or (bool(installed_id) and installed_id != eng_spec.engine_id)
+    )
+
+
 def find_llama_server_binary(data_dir: Optional[Path] = None) -> Optional[Path]:
     """
     Locate a local `llama-server` executable without installing anything:
@@ -1020,6 +1068,7 @@ def install_llama_engine_resumable(
     cancel_event: Optional[threading.Event] = None,
     timeout: int = 60,
     url_override: Optional[str] = None,
+    before_replace_cb: Optional[Callable[[], None]] = None,
 ) -> Path:
     """Download, verify SHA-256, and atomically unpack `llama-server` into `<runtime_dir>/llama/`."""
     dl_dir = runtime_dir / "_downloads"
@@ -1036,6 +1085,8 @@ def install_llama_engine_resumable(
         allow_insecure_override=(url_override is not None),
     )
     try:
+        if before_replace_cb is not None:
+            before_replace_cb()
         out_bin = _extract_llama_engine_archive(archive_path, spec.archive_kind, runtime_dir / "llama")
         (runtime_dir / "llama" / "engine_receipt.json").write_text(
             json.dumps(
@@ -1229,15 +1280,22 @@ class LocalAIRuntimeManager:
         self,
         *,
         auto_start: bool,
-        tier_id: str = "",
-        custom_filename: str = "",
+        tier_id: Optional[str] = None,
+        custom_filename: Optional[str] = None,
+        filename: Optional[str] = None,
     ) -> None:
         try:
             self.runtime_dir.mkdir(parents=True, exist_ok=True)
+            prev = self._read_pref() or {}
             payload = {
                 "auto_start": bool(auto_start),
-                "tier_id": str(tier_id or ""),
-                "custom_filename": str(custom_filename or ""),
+                "tier_id": str(prev.get("tier_id") or "") if tier_id is None else str(tier_id or ""),
+                "custom_filename": (
+                    str(prev.get("custom_filename") or "")
+                    if custom_filename is None
+                    else str(custom_filename or "")
+                ),
+                "filename": str(prev.get("filename") or "") if filename is None else str(filename or ""),
             }
             self._pref_path.write_text(json.dumps(payload, sort_keys=True), encoding="utf-8")
             if os.name == "posix":
@@ -1263,6 +1321,7 @@ class LocalAIRuntimeManager:
         rec = recommend_tier(hw)
         bin_path = find_llama_server_binary(self.data_dir)
         eng_spec = select_engine_artifact(hw)
+        engine_update_available = is_managed_engine_outdated(self.data_dir, eng_spec, bin_path)
         installed = list_installed_models(self.models_dir)
         with self._lock:
             running_alive = self._proc is not None and self._proc.poll() is None
@@ -1280,9 +1339,32 @@ class LocalAIRuntimeManager:
         pref_auto = pref.get("auto_start") if isinstance(pref, dict) else None
         pref_tier = str(pref.get("tier_id") or "") if isinstance(pref, dict) else ""
         pref_custom = str(pref.get("custom_filename") or "") if isinstance(pref, dict) else ""
-        rec_downloaded = any(m["filename"] == rec.tier.filename for m in installed)
-        if not pref_tier and not pref_custom and not rec_downloaded and installed:
-            pref_custom = str(installed[0]["filename"])
+        pref_filename = str(pref.get("filename") or "") if isinstance(pref, dict) else ""
+        installed_names = {str(m["filename"]) for m in installed}
+
+        # Resolve the auto-start target strictly against GGUFs already present on disk so
+        # upgrading LocalCPA (when a tier_id bumps to a newer GGUF filename) NEVER breaks a
+        # working offline AI setup or triggers an unexpected download prompt on relaunch.
+        if pref_custom and pref_custom not in installed_names:
+            pref_custom = ""
+        if not pref_custom:
+            if pref_tier:
+                tier_spec = next((t for t in MODEL_TIERS if t.tier_id == pref_tier), None)
+                tier_downloaded = bool(tier_spec and tier_spec.filename and tier_spec.filename in installed_names)
+                if not tier_downloaded:
+                    if pref_filename and pref_filename in installed_names:
+                        pref_custom = pref_filename
+                    elif installed:
+                        pref_custom = str(installed[0]["filename"])
+                    pref_tier = ""
+            else:
+                rec_downloaded = bool(rec.tier.filename and rec.tier.filename in installed_names)
+                if not rec_downloaded:
+                    if pref_filename and pref_filename in installed_names:
+                        pref_custom = pref_filename
+                    elif installed:
+                        pref_custom = str(installed[0]["filename"])
+
         # If engine + model are already downloaded inside LocalCPA's managed dir and the user
         # hasn't explicitly turned Offline AI off, auto-start it cleanly on relaunch.
         auto_start_ready = bool(
@@ -1304,8 +1386,13 @@ class LocalAIRuntimeManager:
             "auto_start_custom_filename": pref_custom,
             "engine_installed": bin_path is not None,
             "engine_path": str(bin_path) if bin_path else None,
+            "engine_update_available": engine_update_available,
             "engine_auto_install_available": bool(bin_path is not None or eng_spec is not None),
-            "engine_download_mb": eng_spec.approx_size_mb if (bin_path is None and eng_spec is not None) else 0.0,
+            "engine_download_mb": (
+                eng_spec.approx_size_mb
+                if ((bin_path is None or engine_update_available) and eng_spec is not None)
+                else 0.0
+            ),
             "models_dir": str(self.models_dir),
             "installed_models": installed,
             "hardware": asdict(hw),
@@ -1339,10 +1426,12 @@ class LocalAIRuntimeManager:
         rec = recommend_tier(hw)
         bin_path = find_llama_server_binary(self.data_dir)
         eng_spec = select_engine_artifact(hw)
+        engine_update_available = is_managed_engine_outdated(self.data_dir, eng_spec, bin_path)
         needs_engine = bin_path is None
 
         if install_engine_only:
-            if not needs_engine:
+            needs_engine_install = needs_engine or engine_update_available
+            if not needs_engine_install:
                 return {"ok": True, "state": self._state, "message": "Built-in offline AI engine is already installed."}
             if eng_spec is None:
                 raise RuntimeError(f"No prebuilt engine package is available for {hw.os_name}/{hw.arch}.")
@@ -1353,7 +1442,8 @@ class LocalAIRuntimeManager:
                     return {"ok": True, "state": self._state, "message": self._message}
                 self._cancel.clear()
                 self._state = "downloading"
-                self._message = f"Installing offline AI engine (~{eng_spec.approx_size_mb:.0f} MB)..."
+                verb = "Updating" if engine_update_available else "Installing"
+                self._message = f"{verb} offline AI engine (~{eng_spec.approx_size_mb:.0f} MB)..."
                 self._bytes_done = 0
                 self._bytes_total = eng_spec.size_bytes
                 t = threading.Thread(
@@ -1378,6 +1468,7 @@ class LocalAIRuntimeManager:
             if not candidate.is_file():
                 raise FileNotFoundError(f"Model file '{safe_custom}' was not found in {self.models_dir}")
             custom_path = candidate
+            is_muse_glimmer = "muse-glimmer" in safe_custom.lower()
             chosen = ModelTierSpec(
                 tier_id=f"custom:{safe_custom}",
                 display_name=safe_custom,
@@ -1390,6 +1481,10 @@ class LocalAIRuntimeManager:
                 ctx_size=16384,
                 parallel_slots=2,
                 expected_sha256="",
+                reasoning_format="deepseek" if is_muse_glimmer else DEFAULT_REASONING_FORMAT,
+                reasoning_budget=640 if is_muse_glimmer else DEFAULT_REASONING_BUDGET,
+                reasoning_preserve=is_muse_glimmer,
+                chat_template_kwargs='{"reasoning_effort":"low"}' if is_muse_glimmer else None,
             )
         else:
             if tier_id:
@@ -1412,9 +1507,16 @@ class LocalAIRuntimeManager:
                 f"Downloading {chosen.display_name} (~{max(0.02, dl_gb):.1f} GB) requires checking the one-time download box first."
             )
 
+        # Only refresh an outdated managed engine when the user is already opting into downloading
+        # a new model (never when restarting an already-downloaded model offline / airplane mode).
+        refresh_engine = bool(
+            eng_spec is not None
+            and (needs_engine or (engine_update_available and needs_model_download and consent_download))
+        )
+
         min_gpu_gb = max(4.0, float(chosen.min_vram_gb or 6.0))
         n_gpu_layers = 999 if (hw.is_apple_silicon or (hw.nvidia_gpu_name and hw.nvidia_vram_gb >= min_gpu_gb)) else 0
-        total_dl_bytes = (eng_spec.size_bytes if (needs_engine and eng_spec) else 0) + (chosen.size_bytes if needs_model_download else 0)
+        total_dl_bytes = (eng_spec.size_bytes if (refresh_engine and eng_spec) else 0) + (chosen.size_bytes if needs_model_download else 0)
 
         with self._lock:
             if self._state in ("downloading", "starting"):
@@ -1432,10 +1534,10 @@ class LocalAIRuntimeManager:
                     "message": "Private Offline AI is already running.",
                 }
             self._cancel.clear()
-            self._state = "downloading" if (needs_engine or needs_model_download) else "starting"
+            self._state = "downloading" if (refresh_engine or needs_model_download) else "starting"
             self._message = (
                 f"Preparing one-time offline AI setup (~{total_dl_bytes / (1024 ** 3):.2f} GB)..."
-                if (needs_engine or needs_model_download)
+                if (refresh_engine or needs_model_download)
                 else f"Starting {chosen.display_name} privately on this computer..."
             )
             self._bytes_done = 0
@@ -1444,7 +1546,7 @@ class LocalAIRuntimeManager:
             self._active_model_name = chosen.display_name
             t = threading.Thread(
                 target=self._run_enable_worker,
-                args=(chosen, custom_path, eng_spec, n_gpu_layers, consent_download),
+                args=(chosen, custom_path, eng_spec, n_gpu_layers, consent_download, refresh_engine),
                 daemon=True,
             )
             self._worker = t
@@ -1466,6 +1568,7 @@ class LocalAIRuntimeManager:
                 consent_download=consent_download,
                 progress_cb=_on_eng_prog,
                 cancel_event=self._cancel,
+                before_replace_cb=lambda: self.stop(keep_state=True),
             )
             with self._lock:
                 self._state = "idle"
@@ -1485,6 +1588,7 @@ class LocalAIRuntimeManager:
         eng_spec: Optional[EngineArtifactSpec],
         n_gpu_layers: int,
         consent_download: bool,
+        refresh_engine: bool = False,
     ) -> None:
         try:
             bin_path = find_llama_server_binary(self.data_dir)
@@ -1495,9 +1599,14 @@ class LocalAIRuntimeManager:
                 or self._is_model_verified(existing_model, spec.expected_sha256)
             )
             planned_model_bytes = 0 if model_verified else spec.size_bytes
+            should_install_engine = (
+                eng_spec is not None
+                and (bin_path is None or (refresh_engine and consent_download))
+            )
 
-            if bin_path is None and eng_spec is not None:
+            if should_install_engine and eng_spec is not None:
                 eng_offset = eng_spec.size_bytes
+                is_upgrade = bin_path is not None
 
                 def _on_eng(done: int, total: int) -> None:
                     comb_tot = max(1, total + planned_model_bytes)
@@ -1505,8 +1614,9 @@ class LocalAIRuntimeManager:
                         self._bytes_done = done
                         self._bytes_total = comb_tot
                         pct = 100.0 * done / comb_tot
+                        verb = "Updating" if is_upgrade else "Installing"
                         self._message = (
-                            f"Step 1/2 — Installing private AI engine: "
+                            f"Step 1/2 — {verb} private AI engine: "
                             f"{done / (1024 ** 2):.1f} / {total / (1024 ** 2):.1f} MB ({pct:.0f}%)"
                         )
 
@@ -1516,6 +1626,7 @@ class LocalAIRuntimeManager:
                     consent_download=consent_download,
                     progress_cb=_on_eng,
                     cancel_event=self._cancel,
+                    before_replace_cb=(lambda: self.stop(keep_state=True)) if is_upgrade else None,
                 )
 
             if custom_path is not None:
@@ -1626,6 +1737,7 @@ class LocalAIRuntimeManager:
                         auto_start=True,
                         tier_id="" if is_custom else spec.tier_id,
                         custom_filename=spec.filename if is_custom else "",
+                        filename=spec.filename,
                     )
                     return
                 time.sleep(0.35)
